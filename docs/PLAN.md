@@ -8,7 +8,7 @@ The one plan to follow. It takes GPT Astra's rewrite ([PLAN.astra.md](PLAN.astra
 | Deadline | **Monday 28 December** |
 | Live until | At least Monday 11 January 2027 |
 | Effort | 13 hours planned. The brief suggests 10 to 12, so the cut list below is part of the plan |
-| Status | Design and tools ready. No application code yet |
+| Status | Slices 1 to 8 built and tested on Claude's computer on 23 December, before any deployment. **Next: put it live, then slice 9.** See section 8 |
 
 ## 1. Tonight: get ready (30 minutes)
 
@@ -125,7 +125,23 @@ After slices 5 and 8, run `goldfish-user` against the live address with the goal
 | Docker won't run on this laptop | Skip Paxel and say so in PROMPTS.md. The brief says it costs nothing |
 | Two AI tools editing at once | One at a time. Commit before switching. Behaviour changes go in the spec first |
 
-## 7. Keeping things on D
+## 7. Where the build differs from this plan
+
+- It was built in one claude.ai session on the evening of 23 December, not in Claude Code over four days. So that chat is the main session to submit, and `npm run sessions` will not find it.
+- Nothing has run on Vercel, Supabase or Railway yet. Speeds and limits there are untested. Everything in section 5 has to be repeated on the live address.
+- You haven't read the code yet, and you will be asked to change it live. Reading it is now the most important job. Start with `lib/engine/policy.ts`, then `lane.ts`, then `receive.ts`.
+
+## 8. What is left
+
+| When | What | Hours |
+|---|---|---|
+| Thu 24 | Accounts. Deploy all three. Repeat section 5 on the live address | 1.5 |
+| Fri 25 | Read the engine and its tests. Practise the live changes in [SUBMIT.md](SUBMIT.md), section 7. Change something you disagree with, and commit it | 2 |
+| Sat 26 | A person who hasn't seen it tries it on a laptop and a phone. Fix what stops them. Try Hookdeck and Svix for 20 minutes each | 1.5 |
+| Sun 27 | PRODUCT.md, ARCHITECTURE.md, PROMPTS.md in your own words. Astra reviews the code | 2 |
+| Mon 28 | Paxel, video, submit | 1.5 |
+
+## 9. Keeping things on D
 
 C is nearly full. The project, its packages and builds are already on D, and Postgres is online. If `npm config get cache` shows a folder on C, move it: `npm config set cache D:\dev\npm-cache`.
 

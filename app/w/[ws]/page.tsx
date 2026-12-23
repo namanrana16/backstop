@@ -66,7 +66,8 @@ function LeadAction({ now, sentence }: { now: NowView; sentence: Sentence }) {
   } else if (sentence.tone === 'empty') {
     buttons = <Button onClick={openPanel}>See your receiving addresses</Button>;
   } else if (app && sentence.tone === 'needs_you') {
-    buttons = <AppAction kind={now.alerts.find((alert) => alert.id === sentence.alertId)?.kind} app={app} act={act} primary />;
+    const kind = now.alerts.find((alert) => alert.id === sentence.alertId)?.kind ?? 'turned_down';
+    buttons = <AppAction kind={kind} app={app} act={act} primary />;
   }
   if (!buttons && !act.report && !act.error) return null;
   return (
@@ -81,7 +82,7 @@ function LeadAction({ now, sentence }: { now: NowView; sentence: Sentence }) {
 type Reported = ReturnType<typeof useReported>;
 
 /** The button that fits an alert: send again what was turned down, or stop waiting for the next try. */
-function AppAction({ kind, app, act, primary }: { kind?: AlertView['kind']; app: AppView; act: Reported; primary?: boolean }) {
+function AppAction({ kind, app, act, primary }: { kind: AlertView['kind']; app: AppView; act: Reported; primary?: boolean }) {
   if (kind === 'turned_down' && app.needsYou > 0) {
     return (
       <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`)}>

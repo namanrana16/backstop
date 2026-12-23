@@ -112,7 +112,7 @@ function Line({ person }: { person: Person }) {
       <td className={styles.state}>
         {person.state === 'accepted' && person.acceptedAt && <Stamp>Accepted {clock(person.acceptedAt)}</Stamp>}
         {person.state === 'trying' && <Mark state="trying" />}
-        {person.state === 'needs_you' && <Mark state="needs_you">Turned down, {person.status}</Mark>}
+        {person.state === 'needs_you' && <Mark state="needs_you">Turned down{person.status ? `, ${person.status}` : ''}</Mark>}
       </td>
     </tr>
   );

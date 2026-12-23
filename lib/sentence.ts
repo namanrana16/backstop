@@ -100,7 +100,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     const alert = alertsOf('turned_down').find((candidate) => candidate.appId === app.id);
     return {
       tone: 'needs_you',
-      text: `${app.name} turned down ${count(app.needsYou, 'event')} with ${alert?.status ?? app.lastStatus}.`,
+      text: `${app.name} turned down ${count(app.needsYou, 'event')}${alert?.status ? ` with ${alert.status}` : ''}.`,
       detail: `Fix the cause, then send ${app.needsYou === 1 ? 'it' : 'them'} again.${turnedDown.length > 1 ? ` ${count(turnedDown.length - 1, 'other app')} turned events down too.` : ''}`,
       alertId: alert?.id,
       appId: app.id,

@@ -58,6 +58,10 @@ group('the sentence', () => {
     expect(say(turnedDown)).toMatchObject({ text: 'Orders app turned down 3 events with 422.', detail: 'Fix the cause, then send them again.' });
   });
 
+  test('leaves the status out when it is not known, instead of guessing', () => {
+    expect(say({ apps: [app({ needsYou: 1, lastStatus: 200 })] }).text).toBe('Orders app turned down 1 event.');
+  });
+
   test('says when an app that was down is back', () => {
     expect(say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 37 })] })).toMatchObject({
       tone: 'back', text: 'Orders app is back. It was down from 02:00 to 02:20.', detail: '37 events arrived late. Nothing is outstanding.',
