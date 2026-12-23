@@ -41,7 +41,6 @@ create table apps (
   practice_until    timestamptz,
   held_at           timestamptz,
   failures_in_a_row integer not null default 0,
-  probe_count       integer not null default 0,
   next_probe_at     timestamptz,
   last_accepted_at  timestamptz,
   last_status       integer,
