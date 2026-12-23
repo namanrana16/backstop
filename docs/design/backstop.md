@@ -1,0 +1,460 @@
+# Backstop: design specification
+
+Status: DRAFT 4, 23 December 2026. Waiting for Naman's approval. No application code exists yet.
+Requirement IDs (P1, T2, ...) refer to [REQUIREMENTS.md](../REQUIREMENTS.md). The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
+
+Part 1 says what we are building and how it must behave. Part 2 says how.
+Where this document and the code disagree, one of them is a bug.
+
+---
+
+# Part 1. Feature specification
+
+## 1. The problem
+
+Riya is one of three engineers at a small online store. Stripe, Shopify and GitHub each tell her server about events by sending it an HTTP request (a webhook). Her server was down for 20 minutes. The next morning a customer who had paid wrote in to ask where the order was. Next month she adds two more senders and a second app that needs the same events.
+
+When she opens Backstop she needs three answers:
+
+1. What went wrong, and is it over?
+2. Which customers might still need help?
+3. What can I safely do now?
+
+The senders make it worse by failing differently: Stripe retries for up to three days, Shopify 8 times over 4 hours, GitHub not at all. Sources are in [findings.md](../research/findings.md).
+
+## 2. What Backstop is
+
+An always-on address between the senders and Riya's apps. It saves each event before it says "received", delivers a copy to each app, keeps trying while an app is down, and tells her which customers to follow up.
+
+| Word | Meaning |
+|---|---|
+| Source | A sender with its own receiving address: Stripe, Shopify, GitHub or Custom |
+| Event | One thing that happened, stored once, however many times the sender repeats it |
+| App | A place Riya wants events to go, such as "Orders app" |
+| Delivery | One event on its way to one app. There is exactly one per event and app, ever |
+| Attempt | One HTTP request for a delivery, and what came back. A delivery can have many |
+| Lane | All deliveries for one app. Lanes never share capacity |
+| Hold | The lane has stopped sending because the app isn't accepting anything |
+| Probe | One real delivery sent during a hold to see if the app is back |
+| Needs you | A delivery the app looked at and turned down. We stop until Riya acts |
+| Workspace | A private set of sources, apps and events. Each visitor gets a practice one |
+
+## 3. What it must do
+
+| Need | Behaviour |
+|---|---|
+| P1 Nothing goes missing | A 2xx is sent only after the event and all its deliveries are saved. If they can't be saved the sender gets 503, never a false 200 |
+| P2 Short outages heal alone | Temporary failures are retried for as long as it takes. No event is ever given up on because an app was down |
+| P3 Know when she is needed | A card with a cause and a next step, and one message to an address she sets, under the rules in 5.4 |
+| P4 See what happened | Each event has a timeline: arrival, each app, each attempt with status, duration and the start of the response |
+| P5 Get events back | "Send again" for one event, "Send all again" for everything an app turned down. Pressing twice sends once |
+| P6 Several apps | One delivery per app, one lane per app |
+| P7 Try it with no setup | A practice panel sends samples and bursts, and makes each practice app work, fail, answer slowly or turn events down |
+| P8 The extra | A follow-up list: the customers and orders that may still need help |
+| P11 Room to grow | One command adds a source or an app |
+
+### Left out, and why
+
+| Left out | Reason |
+|---|---|
+| Login, teams, billing | The brief allows it. A private workspace link stands in for login |
+| Fetching missed events from Stripe, Shopify or GitHub | Needs real accounts, and only made-up data is allowed. First thing to build next. The product says plainly that it can only account for events that reached it |
+| Adding apps from the page | Anyone could then make our server call any address. The person who runs Backstop adds them with a command |
+| Choosing which event types go to which app | Every app gets every event. Next after fetching |
+| Money totals | Stripe and Shopify describe the same purchase, so adding them up misleads. The list names orders instead |
+| Guaranteed order | The senders don't guarantee it. Developers are told to fetch current state when order matters |
+| Editing a payload | Changing a payment event by hand is dangerous |
+| Keeping requests whose signature is wrong | We count them and tell Riya. Stripe and Shopify will retry; GitHub's can be redelivered from GitHub |
+
+## 4. Screens
+
+Two screens, an event page and one panel.
+
+**Now.** The sentence. Cards that need her. One row per app, with its state and next try. The follow-up list.
+
+**Events.** Newest first, 50 at a time. Filter by app and state. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name.
+
+**Event.** A readable summary, one timeline per app with every attempt, the payload (collapsed, with size, copy and wrap), the headers. "Send again" per app.
+
+**Practice panel.** Reachable from every screen. A side panel on a laptop; a half-height sheet on a phone, so the sentence stays visible and is seen to change. Its second tab, "Connect", holds the receiving addresses, a `curl` example, and how an app should check signatures and ignore repeats.
+
+### The sentence
+
+Show the first line that is true:
+
+| When | Text |
+|---|---|
+| Worker not heard from for 20 s | Deliveries are paused on our side. New events are still being saved and will go out when this clears. |
+| An app is refusing, and that is still its latest answer | Orders app is answering 401 Unauthorized. 12 events are safe here. Check its signing secret. We'll carry on by ourselves once it accepts one. |
+| Undelivered for over 30 minutes | Orders app hasn't taken 212 events for over 34 minutes. They're safe here. It needs a look. |
+| An app turned events down | Orders app turned down 3 events with 422. Fix the cause, then send them again. |
+| Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match, so we didn't take them. Check the secret for Stripe. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's recent deliveries. |
+| A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
+| Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
+| Held in the last 24 hours, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. |
+| No events yet | Nothing has arrived yet. **[Send a sample payment]** |
+| Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. |
+
+The advice for a refusing app follows the status. 401 and 403: check its signing secret. 404, 405 and 410: check its address, or whether it is running. 3xx: it has moved; use its new address.
+
+With several apps in the same state, name the one that has been in it longest and add "and 1 other app". "All accepted" may only be shown when nothing is undelivered. The next try is `next_probe_at` for a held app, otherwise the later of the earliest `next_try_at` and `resume_after`. When that is now or past, say "Sending now" instead of a countdown.
+
+### While things load, and when they fail
+
+| Situation | What shows |
+|---|---|
+| First load | Ruled empty lines in the final layout, no spinner |
+| Refresh | Old data stays. Nothing flickers |
+| Refresh fails | "Can't reach Backstop. This is how things stood at 08:41. Trying again." Old data stays |
+| Any button | Disabled with its own progress text ("Sending 100: 40 of 100") |
+| No results | "No event matches 'priya'. Search covers customer, order and event id." |
+| Unknown workspace link | "This workspace doesn't exist or was cleared. Start a new one." |
+
+## 5. When an app misbehaves
+
+The heart of the product. All numbers live in `lib/engine/policy.ts` as pure functions.
+
+**The idea: an app that is down is never the event's fault.** We only stop trying when the app itself has read an event and turned it down.
+
+### 5.1 Reading an answer
+
+| Result | Answer from the app | What we do |
+|---|---|---|
+| **Accepted** | 2xx within 10 s | Done |
+| **Slow down** | 429 | The whole lane waits for `Retry-After` (seconds or a date), or 30 s without one, at most 1 hour. Not a failure |
+| **Turned down** | 400, 409, 413, 415, 422 and any other 4xx not named here | "Needs you" at once. Trying the same thing again won't help. The app is up |
+| **Refusing** | 401, 403, 404, 405, 410, any 3xx | The app or its address is set up wrong, or a host is answering in its place. Keep the event and keep trying |
+| **Trouble** | 5xx, 408, 425, timeout, connection, DNS or TLS failure | Keep trying |
+
+"Failure" below means refusing or trouble. Redirects are not followed.
+
+### 5.2 Trying again
+
+After a failure wait 5 s, 15 s, 30 s, then 60 s between tries until it has waited 30 minutes, then 5 minutes. Each wait changes at random by up to 20%. There is no last try.
+
+### 5.3 Holding a lane
+
+**Start.** 3 failures in a row across the lane, from at least 2 different events. One event that always fails must not hold up a healthy app.
+
+**During.** Only probes are sent, one at a time: every 10 s in the first minute, every 30 s until 5 minutes, then every 60 s. A probe is the waiting delivery tried longest ago, never-tried first. "Try now" sends one at once. The page counts down to the next.
+
+**End.** Any answer that shows the app is up: accepted or turned down. Everything waiting becomes due, oldest first. The hold also ends if nothing is left waiting.
+
+**Pace.** At most 5 requests in flight and 10 started a second per app, always.
+
+**Measured** in a simulation of these rules on a real Postgres ([review 05](reviews/05-astra-plan.md)):
+
+| Situation | Result |
+|---|---|
+| App answers 503, or 404, for 20 minutes; 40 events | All 40 accepted, no clicks. 3 s after its return in this run; up to about 65 s if it returns just after a probe |
+| The same, one event | Accepted 67 s after its return. "Try now" does it at once |
+| Down for 24 hours, 40 events | All 40 accepted within a minute |
+| One event always answers 500, a good one every 5 minutes | Good ones aren't delayed. The bad one shows as overdue after 30 minutes |
+| App accepts one event, dies for 10 minutes, repeats, 40 waiting, 6 hours | 35 accepted, 5 still waiting, none given up on |
+
+### 5.4 When Riya is needed
+
+| Alert | Opens | Closes |
+|---|---|---|
+| Refusing | An app's last two answers were both "refusing" | Its latest answer is anything else |
+| Turned down | Any delivery "needs you" | None left |
+| Overdue | Any delivery still undelivered after 30 minutes, whatever the reason | None left |
+| Signatures | A source refused a signature in the last 24 hours, and has had no good request since | A good request arrives, or 24 hours pass |
+| Too large | A source refused a request for its size in the last 24 hours | 24 hours pass. A later good request doesn't bring the lost one back |
+
+Each card says what we know, what to do, and has the button for it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message is tried again every minute for an hour and never holds up deliveries. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
+
+A hold is recorded in the same table so the page can say "down from 02:14 to 02:34", but a hold alone asks nothing of her: `held` rows make no card and send no message.
+
+### 5.5 Sending again
+
+| Button | Acts on |
+|---|---|
+| **Send again**, one event to one app | A delivery that needs her. Also an accepted one, after "Orders app already accepted this. It may act on it twice." |
+| **Send all again**, per app | Every delivery that needs her for that app |
+| **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due |
+
+The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
+
+## 6. The follow-up list
+
+Customers Riya may need to write to.
+
+- **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 24 hours that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
+- **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Needs you, 422", "Trying again in 8 s", or "Accepted at 08:41".
+- Those still outstanding come first. The heading counts them: "2 customers still need help. For 9 more, Orders app accepted the event late."
+- Events with no customer in them are one line at the end: "4 delayed events with no customer we could read."
+- **Copy outstanding** copies name, email, order and state for those still outstanding. With nobody outstanding it is disabled and says "Nobody outstanding".
+- It says what it knows and no more: "Accepted means Orders app answered 2xx. It doesn't prove the order was made. This covers events that reached Backstop."
+
+**Why this one.** The brief already asks how many customers were affected. A number doesn't tell Riya whom to write to, and that is what she does next. Other tools can show a payload field in a list; as far as we found, none turns an outage into a list of people with a state for each. That is a belief to test, not a fact.
+
+**Rejected:** noticing that a sender has gone silent (would catch a deleted Shopify subscription, but needs days of traffic to be honest); checking Stripe's own list for events we never saw (the most valuable, but needs real accounts); money lost (easy to get wrong, and not her question); warning when a payload's shape changes (useful, but not this morning).
+
+## 7. Trying it without a server
+
+The first page has one button, "Open a practice store". It creates a workspace and goes to `/w/<token>`, with four sources and two practice apps: Orders app (customers notice) and Analytics app (they don't). Every event goes to both.
+
+| Control | Effect |
+|---|---|
+| **Simulate an outage** | Orders app answers 503 for 20 real seconds while 8 events arrive. Everything is accepted within about 10 s of its return |
+| Send one | Payment succeeded, checkout completed, order updated, push. One push is about 40 KB |
+| Send 100 in 10 seconds | Then "100 sent, 100 saved, 0 missing", counted in the database |
+| Orders app / Analytics app | Working · Failing (503) · Slow (8 s, then accepts) · Turning events down (422) · Refusing (401) |
+| Start over | Empties the workspace |
+
+Under the switches, say what will happen: "Now send something. We'll keep trying until you switch it back." For 422: "Now send something. It will need you, and you can send it again."
+
+A mode ends by itself 30 minutes after it was set, so nothing keeps failing after a visitor leaves. Samples are real signed requests to the same public addresses real senders use. The Custom source takes any JSON without a signature. All names are made up.
+
+## 8. Look and feel
+
+**The idea: a carbon-copy docket.** A delivery firm's form is filled in once and each party gets a coloured copy. That is what Backstop does: one event, a copy for each app, and a stamp when it is accepted.
+
+- The event is the white copy. Orders app's copies are canary, Analytics app's are pink. An app's colour is a small tab or edge, never a full background.
+- Form lines and small field labels, as on a printed form. The follow-up list is the centrepiece: one ruled line per person, stamped with a time when their event is accepted.
+- The sentence is by far the largest thing on the screen. The next safe action is the only filled button.
+- Type: Archivo for everything, its condensed width for field labels, Spline Sans Mono for ids, times and payloads. Tabular figures.
+- State always has a word and a shape: accepted (stamp outline), waiting (open circle), held (two bars), needs you (solid square).
+- Motion only when state changes: the stamp lands in 150 ms. None under `prefers-reduced-motion`.
+- No gradients, glows, emoji, stat-card grids or component library defaults.
+- Phone: one column, sentence then cards, targets at least 44 px. Keyboard: everything reachable by Tab in reading order, `/` to search, `Esc` to close, focus always visible.
+
+| Use | Colour | Contrast on page |
+|---|---|---|
+| Page | `#EDF1EF` | |
+| White, canary, pink copies | `#FFFFFF` `#FBEFB4` `#F8D9DC` | |
+| Ink | `#16211E` | 14.5 |
+| Quiet text | `#4E5C57` | 6.2 |
+| Form lines and control borders | `#6F827B` | 3.6, enough for lines, not for text |
+| Accepted | `#17603E` | 6.6 |
+| Waiting, held | `#744600` | 7.0 |
+| Needs you | `#A81E1A` | 6.4 |
+| Back again | `#1D4A9C` | 7.3 |
+
+Sketch Now at 375 px and 1280 px, calm and mid-outage, before writing any page code. Keep a screenshot of the first version of each screen.
+
+---
+
+# Part 2. Implementation design
+
+## 9. Shape
+
+```mermaid
+flowchart LR
+  S[Stripe, Shopify, GitHub,<br/>Custom, Practice panel] -->|POST /in/:token| I[Receiving route<br/>Next.js on Vercel]
+  I -->|one statement:<br/>event + one delivery per app| DB[(Postgres<br/>on Supabase)]
+  I -->|2xx only after commit| S
+  W[Delivery worker<br/>Node on Railway] -->|claim due deliveries| DB
+  W -->|signed POST, 10 s limit| A[Orders app]
+  W -->|signed POST, 10 s limit| B[Analytics app]
+  W -->|alerts| M[Message address<br/>or practice inbox]
+  W -->|result, lane, alert:<br/>one transaction| DB
+  U[Pages, asking every 2 s] --> DB
+```
+
+Receiving never depends on the worker. If the worker is off, events are saved and wait.
+
+| Part | Host | What matters |
+|---|---|---|
+| Pages, API, receiving, practice apps | Vercel Hobby | No sleep. Bodies up to 4.5 MB, functions up to 300 s. Its scheduled jobs run once a day, so retries can't live here |
+| Database | Supabase free, as plain Postgres | 500 MB, two projects: live and test. Pauses after a quiet week, which a polling worker prevents. Vercel uses the transaction pooler (port 6543, no named prepared statements); the worker and migrations use the session pooler (5432). Turn off the Data API; we don't use it |
+| Worker | Railway free | $5 of credit a month, no card. Set the start command and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. Fallback: Hobby at $5 |
+
+Put all three near each other: each delivery makes several database trips. TypeScript throughout. Runtime dependencies are the ones already in `package.json`. No ORM: SQL is in the open because it is the part worth explaining.
+
+## 10. Files
+
+```
+app/                      pages and API routes
+app/in/[token]/route.ts   receiving
+lib/db.ts                 pool, transaction helper
+lib/engine/policy.ts      every number and rule in section 5, pure functions
+lib/engine/receive.ts     save event and deliveries
+lib/engine/lane.ts        claim, finish, hold, send again
+lib/engine/send.ts        signed request
+lib/engine/alerts.ts      open, close, send
+lib/sources/*.ts          per sender: verify, id, type, customer
+lib/followup.ts           section 6
+lib/sentence.ts           the table in section 4, pure function
+lib/practice/*.ts         payloads, burst, outage
+worker/index.ts           the loop
+scripts/operator.ts       add a workspace, source, app or message address
+scripts/load.mjs          100 events against any address
+migrations/*.sql          numbered, applied by npm run migrate
+```
+
+## 11. Data model
+
+Eight tables. Ids are `uuid`. Times are `timestamptz`, always set by the database clock. Deleting a workspace deletes everything under it.
+
+| Table | Columns |
+|---|---|
+| `workspaces` | id, token (unique), name, practice (bool), alert_url, used_events, used_bytes, last_seen_at, created_at |
+| `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
+| `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
+| `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
+| `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Partial index (app_id) where state is `needs_you` |
+| `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
+| `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at, close_sent_at, next_send_at, send_error. Partial unique index: one open per app and kind, and per source and kind |
+| `worker_status` | one row: seen_at, database_bytes |
+
+`tries` counts failures since the last hold ended or the event was sent again, and only sets the next wait. `delayed` never goes back to false, so a late event can be recognised the next morning. `queued_at` is when the event arrived or was last sent again. Every "how long has it waited" rule (the 60 s, the 30 minutes, the waits in 5.2) counts from it, so sending an old event again doesn't raise an alarm at once.
+
+## 12. Receiving an event
+
+1. Find the source by token. Unknown: 404.
+2. Read the raw bytes. Over 4 MB: count it in `too_large`, answer 413. Vercel refuses above 4.5 MB before our code runs, and GitHub can send 25 MB: a known problem to list in the README.
+3. Check the signature over the raw bytes, comparing in constant time. Bad: count it in `bad_signatures`, answer 401. Nothing is stored, so a forged request can't block the real event.
+4. Work out the event's id: Stripe `id` in the body, Shopify `X-Shopify-Webhook-Id`, GitHub `X-GitHub-Delivery`, Custom `Idempotency-Key`. **With none, use a random key.** Never a hash of the body: two identical bodies can be two real events.
+5. Read type, customer and order inside a try/catch. Remove NUL characters and broken surrogates from every value taken from outside, or Postgres refuses the row and the event is lost on every retry. Failing to understand an event must never stop it being saved.
+6. Save in one SQL statement: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
+7. After it commits answer 200 with `{ id, repeat }`. The 3 s limit is Postgres's `statement_timeout`, so a timeout means nothing was saved. Any database error: 503.
+
+Keep only useful headers: content type, user agent, and the sender's own. Never cookies or authorization.
+
+A practice workspace takes 5,000 events or 100 MB, then answers 429 with a plain reason. All practice workspaces answer 429 once `database_bytes` passes 400 MB, which leaves room to finish what was accepted. An operator's workspace has neither limit and is never deleted.
+
+| Sender | Header | Check |
+|---|---|---|
+| Stripe | `Stripe-Signature: t=...,v1=...` | HMAC-SHA256 hex of `<t>.<raw body>`; any one `v1` may match; `t` within 5 minutes |
+| Shopify | `X-Shopify-Hmac-Sha256` | HMAC-SHA256 base64 of the raw body |
+| GitHub | `X-Hub-Signature-256: sha256=...` | HMAC-SHA256 hex of the raw body |
+| Custom | none | The unguessable address is the only protection, and "Connect" says so |
+
+| Event | Name, email | Order |
+|---|---|---|
+| Stripe `payment_intent.succeeded` | `data.object.shipping.name`, `receipt_email` | `metadata.order_id` |
+| Stripe `checkout.session.completed` | `data.object.customer_details` | `client_reference_id` |
+| Shopify orders | `customer`, `email` | `name` (such as #1042) |
+| GitHub, anything else | none | none |
+
+Type is the body's `type` for Stripe, `X-Shopify-Topic`, `X-GitHub-Event`, and `type` or "custom" for Custom. Check the field names against the official docs when writing each one.
+
+## 13. The worker
+
+One process, one loop, once a second:
+
+1. Update the heartbeat. Once a minute also record the database size.
+2. Ask in one query which apps have work: not held, with a due delivery (waiting and due, or sending with an expired lease); or held, with `next_probe_at` passed. Skip apps inside `resume_after`.
+3. Start a turn for each, without waiting for the others. An app whose last turn is still running is skipped.
+4. Close turned-down alerts with nothing left behind them. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes.
+5. Once an hour, delete practice workspaces not visited for 7 days. Loading Now sets `last_seen_at`.
+
+If the database goes away, reconnect with growing waits up to 30 s and carry on. The process must not exit.
+
+**A turn** claims, sends, and claims again whenever a request finishes and at least once a second, until nothing is due and nothing is in flight. It starts at most 10 requests a second.
+
+**Claim**, one transaction:
+
+```sql
+select * from apps where id = $app for no key update;   -- everything about a lane happens under this lock
+
+update deliveries set state = 'sending', lease_token = $token,
+       lease_until = now() + interval '30 seconds', last_tried_at = now()
+where id in (
+  select id from deliveries
+  where app_id = $app
+    and ((state = 'waiting' and next_try_at <= now())
+      or (state = 'sending' and lease_until < now()))
+  order by created_at
+  limit $slots
+  for update skip locked)
+returning *;
+```
+
+**`for no key update`, not `for update`.** Saving a new event takes a light lock on each app's row because of the foreign key. A plain `for update` blocks that, so one stuck lane would stop us receiving events for everybody. Tested on Postgres 16.
+
+If `resume_after` is in the future, claim nothing. It must be checked here, under the lock, or a running turn sends its whole queue to an app that asked us to wait.
+
+`$slots` is 5 minus the rows now in `sending` with a live lease, so two workers during a deploy share one limit. The 10 a second is counted per worker and can double for those few seconds.
+
+If the app is held, claim one row only, and only if `next_probe_at` has passed. Choose it from the same rows (`waiting`, or `sending` with an expired lease), but ignore `next_try_at` and order by `last_tried_at nulls first, created_at`. Set `next_probe_at` 30 s ahead, the length of the lease. **Never set it to null:** if the worker dies during a probe, a lane with no next probe is held for ever.
+
+In the same transaction mark any unfinished attempt of a reclaimed row `unknown`, then insert the new attempt. Commit before sending.
+
+**Finish**, one transaction, same lock first. It applies only if the delivery is still `sending` with our lease token.
+
+Every result first compares with the app's `last_result` (two refusals in a row open the alert, anything else closes it), then replaces it.
+
+| Result | Delivery | Lane |
+|---|---|---|
+| Accepted | accepted; `accepted_at` set if empty | `failures_in_a_row` 0; `last_accepted_at` now; if held, end the hold |
+| Turned down | needs you; `delayed` | `failures_in_a_row` 0; if held, end the hold; open a turned-down alert |
+| Slow down | waiting, due at `resume_after` | set `resume_after`; if held, `next_probe_at` the same |
+| Refusing, trouble | waiting, due by 5.2; `tries` + 1; `delayed`; `last_failed_at` now | `failures_in_a_row` + 1; if held and this was a probe, set the next by 5.3; if not held, start a hold when 5.3 says so |
+
+- **Different events failing** means at least 2 deliveries for this app are waiting or sending with `last_failed_at` later than the app's `last_accepted_at`, or with any `last_failed_at` if the app has never accepted anything.
+- **Start a hold**: `held_at` now, `next_probe_at` in 10 s, everything waiting or sending is `delayed`, open a `held` alert.
+- **End a hold**: `held_at` null. Everything waiting is `delayed`, due now, with `tries` 0. Close the `held` alert.
+- **Held with nothing waiting or sending**: end the hold.
+
+If the lease has passed to someone else, an acceptance still marks the delivery accepted, because the app has it, and the newer request's result is then ignored. Any other late result only completes its own attempt row.
+
+**If the worker dies mid-delivery**, the lease runs out within 30 s and the delivery is claimed again. The timeline says "We stopped before hearing back. Sent again." The app may have acted on the first copy, so it can receive an event twice. On a normal shutdown the worker stops claiming and gives running requests 10 s.
+
+The 10 s limit is one abort signal covering DNS, connecting, headers and the first 2 KB of the body. The rest of the body is discarded.
+
+## 14. What an app receives
+
+The original body, byte for byte, with the original content type, signed by the [Standard Webhooks](https://www.standardwebhooks.com/) format, which has ready-made libraries:
+
+| Header | Meaning |
+|---|---|
+| `webhook-id` | The event's id. The same on every try, for ever. **Ignore ids you have already processed** |
+| `webhook-timestamp` | Seconds since 1970, fresh each try |
+| `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`. The key is the base64 part of the app's `whsec_` secret |
+| `backstop-source`, `backstop-type`, `backstop-attempt` | For example `stripe`, `payment_intent.succeeded`, `3` |
+
+We sign afresh because Stripe's library rejects signatures over 5 minutes old, so passing on the original would make every late delivery fail.
+
+Delivery is at least once and unordered. An app should record `webhook-id` in a unique column in the same transaction as its own work.
+
+App and message addresses are set only by the operator and must be `https`. Practice apps are recognised by `practice_mode` and their address is built from `PUBLIC_URL`.
+
+## 15. API and commands
+
+`:ws` is the workspace token. Every query filters by that workspace, whatever id is asked for.
+
+| Route | Purpose |
+|---|---|
+| `POST /in/:token` | Receive |
+| `POST /api/workspaces` | Create a practice store |
+| `GET /api/w/:ws/now` | Everything on Now |
+| `GET /api/w/:ws/events?app&state&q&before`, `GET .../events/:id` | List and event page |
+| `POST /api/w/:ws/deliveries/:id/send-again` | Body `{ lastTriedAt }`. Does nothing if that has moved on, or while sending |
+| `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Returns the number |
+| `POST /api/w/:ws/apps/:id/try-now` | Clears `resume_after`; probe or due now |
+| `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
+| `POST /practice/app/:id`, `POST /practice/inbox/:ws` | The practice apps and inbox |
+
+```
+npm run operator -- workspace "Riya's store"
+npm run operator -- source <workspace> shopify "Shop" --secret ...
+npm run operator -- app <workspace> "Orders" https://... --customers-notice
+npm run operator -- alerts <workspace> https://hooks.slack.com/...
+```
+
+Each prints the address or secret it made. A new app gets events from then on, not old ones. Burst and outage run inside one Vercel function lasting up to 25 s.
+
+## 16. Tests
+
+Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answers are passed in, so waits are tested without waiting. Written before the code they cover, most important first:
+
+1. A database failure while receiving gives 503 and leaves nothing behind.
+2. The same Stripe id twice, at the same moment, gives one event. Two Custom events with identical bodies and no id give two. A NUL in a customer's name is saved.
+3. A bad signature, then a good request with the same id: the good one is saved.
+4. Two workers claiming 50 deliveries never take the same one.
+5. A delivery never finished is claimed again after its lease. A late acceptance counts, a late failure doesn't. **A worker that dies during a probe doesn't leave the lane held for ever.**
+6. The policy table: every status, every wait.
+7. The lane: holds only with 2 different events, including for an app that has never accepted one; probes rotate; accepted or turned down ends it; a 429 stops the queue at the 5 already sent.
+8. **An outage of any length, answering 503 or 404, leaves nothing in "needs you".**
+9. One event that always fails doesn't delay the others. A slow app doesn't delay another app.
+10. 100 turned down, then "send all again" twice: each sent once more, and the other app gets nothing.
+11. Follow-up: one person across two senders counts once; an isolated failure is still listed the next morning; an app customers don't notice lists nobody.
+12. Another workspace's token can't read or change anything.
+13. An event is saved while another transaction holds the lane's lock.
+
+## 17. At 100 times the traffic
+
+About 1,000 events a second at peak, against the 10 a second of T1. The database breaks first: one small shared machine taking a write per request, with bodies in the same tables. In order: a bigger database and batched inserts; bodies moved to object storage; `attempts` partitioned by day; more workers, which claiming already allows; a queue in front of the database only if writes are still the limit. The pace of 10 a second per app would also have to rise, or a busy app falls behind for good, and the lock on each app row then becomes the next limit.

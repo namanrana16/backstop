@@ -1,0 +1,43 @@
+{
+  "name": "backstop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "doctor": "node scripts/doctor.mjs",
+    "setup": "node scripts/setup.mjs",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "worker": "tsx worker/index.ts",
+    "worker:dev": "tsx watch --env-file=.env.local worker/index.ts",
+    "migrate": "node scripts/migrate.mjs",
+    "operator": "tsx --env-file=.env.local scripts/operator.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:scripts": "node --test scripts/export-sessions.test.mjs",
+    "sessions": "node scripts/export-sessions.mjs",
+    "sessions:check": "node scripts/export-sessions.mjs --check"
+  },
+  "dependencies": {
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "swr": "^2.5.1",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "standardwebhooks": "^1.4.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
