@@ -1,0 +1,13 @@
+import { database } from '@/lib/db';
+
+/** Stands in for Slack in a practice store, so a visitor can see the messages Riya would get. */
+export async function POST(request: Request, { params }: { params: Promise<{ ws: string }> }) {
+  const { ws } = await params;
+  const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
+  if (typeof body?.text !== 'string') return Response.json({ error: 'Expected { text }.' }, { status: 400 });
+  const { rowCount } = await database().query(
+    `insert into inbox_messages (workspace_id, text) select id, $2 from workspaces where token = $1 and practice`,
+    [ws, body.text.replaceAll('\0', '').slice(0, 1_000)],
+  );
+  return rowCount ? Response.json({ ok: true }) : Response.json({ error: 'No such store.' }, { status: 404 });
+}
