@@ -73,13 +73,8 @@ function LeadAction({ now, sentence }: { now: NowView; sentence: Sentence }) {
         {act.busy ? 'Putting them back in line' : app.needsYou === 1 ? 'Send it again' : `Send all ${app.needsYou} again`}
       </button>
     );
-  } else if (app && app.open > 0 && sentence.tone !== 'paused') {
-    button = (
-      <button className="button" disabled={act.busy || app.sending > 0} onClick={() => act.run(`/apps/${app.id}/try-now`)}>
-        Try now
-      </button>
-    );
   }
+  if (!button && !report.current) return null;
   return (
     <div className={styles.actions}>
       {button}

@@ -12,7 +12,7 @@ const ANSWERS: Record<PracticeMode, [status: number, text: string]> = {
   working: [200, 'Saved.'],
   slow: [200, 'Saved, slowly.'],
   failing: [503, 'The app is down.'],
-  turning_down: [422, "This order has no line items, so it can't be saved."],
+  turning_down: [422, "The currency field isn't one we know, so this can't be saved."],
   refusing: [401, 'Bad signature.'],
 };
 

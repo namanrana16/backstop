@@ -18,6 +18,7 @@ export interface Sentence {
 export const WORKER_MISSING_SECONDS = 20;
 
 const STATUS_WORDS: Record<number, string> = {
+  200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content',
   301: 'Moved Permanently', 302: 'Found', 307: 'Temporary Redirect', 308: 'Permanent Redirect',
   400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',
   409: 'Conflict', 410: 'Gone', 413: 'Content Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content',
@@ -143,9 +144,11 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
   const back = apps.filter((app) => app.lastHold).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
     const { from, to } = back.lastHold;
+    const seconds = secondsBetween(from, to);
+    const when = seconds < 120 ? `for ${duration(seconds)}` : `from ${clock(from)} to ${clock(to)}`;
     return {
       tone: 'back',
-      text: `${back.name} is back. It was down from ${clock(from)} to ${clock(to)}.`,
+      text: `${back.name} is back. It was down ${when}.`,
       detail: `${count(back.acceptedLate, 'event')} arrived late. Nothing is outstanding.`,
     };
   }

@@ -39,5 +39,5 @@ function shapeOf(state: MarkState) {
 
 /** The mark an app makes when it takes an event. The one loud thing on the page. */
 export function Stamp({ children }: { children: React.ReactNode }) {
-  return <span className={styles.stamp}>{children}</span>;
+  return <span className={styles.stamp} data-stamp>{children}</span>;
 }

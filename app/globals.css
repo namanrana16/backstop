@@ -35,6 +35,7 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  accent-color: var(--ink);
 }
 
 body {
@@ -114,6 +115,10 @@ pre {
   text-align: center;
   text-decoration: none;
   cursor: pointer;
+}
+
+.button[hidden] {
+  display: none;
 }
 
 .button:hover {

@@ -3,8 +3,8 @@ import type pg from 'pg';
 import { transaction } from './db';
 import type { SourceKind } from './types';
 
-/** An unguessable address part. It is the only key to a workspace, so 24 random bytes. */
-export const newToken = () => randomBytes(24).toString('base64url');
+/** An unguessable address part. It is the only key to a workspace, so 20 random bytes. */
+export const newToken = () => randomBytes(20).toString('hex');
 
 /** Standard Webhooks secrets are 24 to 64 random bytes in base64 after "whsec_". */
 export const newSecret = () => `whsec_${randomBytes(32).toString('base64')}`;

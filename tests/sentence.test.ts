@@ -64,6 +64,10 @@ group('the sentence', () => {
     });
   });
 
+  test('gives a short outage as a length, not as two equal times', () => {
+    expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38) }, acceptedLate: 8 })] }).text).toBe('Orders app is back. It was down for 22 seconds.');
+  });
+
   test('invites a first event into an empty store', () => {
     expect(say({ events: 0, eventsToday: 0 }).tone).toBe('empty');
   });

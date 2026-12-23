@@ -51,6 +51,15 @@
   white-space: nowrap;
 }
 
+/* Stamped by hand, so no two sit quite the same. */
+.ledger tr:nth-child(3n + 2) .state [data-stamp] {
+  rotate: 1.1deg;
+}
+
+.ledger tr:nth-child(3n) .state [data-stamp] {
+  rotate: -0.7deg;
+}
+
 .more {
   margin-top: 0.75rem;
 }

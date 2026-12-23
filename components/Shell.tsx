@@ -35,7 +35,8 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
 
   const close = useCallback(() => {
     setPanel(false);
-    opener.current?.focus();
+    // The button is back only after this render.
+    requestAnimationFrame(() => opener.current?.focus());
   }, []);
 
   useEffect(() => {
@@ -62,7 +63,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
                 Events
               </Link>
             </nav>
-            <button ref={opener} className="button" aria-expanded={panel} onClick={() => (panel ? close() : setPanel(true))}>
+            <button ref={opener} className="button" hidden={panel} onClick={() => setPanel(true)}>
               {now && !now.practice ? 'Connect' : 'Practice'}
             </button>
           </header>

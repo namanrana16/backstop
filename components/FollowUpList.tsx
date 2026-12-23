@@ -57,7 +57,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
 }
 
 function heading(outstanding: number, late: number): string {
-  if (outstanding) return `${count(outstanding, 'customer')} still ${outstanding === 1 ? 'needs' : 'need'} help`;
+  if (outstanding) return `${count(outstanding, 'customer')} ${outstanding === 1 ? 'is' : 'are'} still waiting`;
   if (late) return `Nobody is waiting. ${late === 1 ? "1 customer's" : `${late.toLocaleString('en')} customers'`} events were late`;
   return 'No customer to follow up';
 }
@@ -84,6 +84,14 @@ function CopyOutstanding({ outstanding }: { outstanding: number }) {
   );
 }
 
+const ORDERS_SHOWN = 3;
+
+function orders(refs: string[]) {
+  if (!refs.length) return <span className="quiet">No order number</span>;
+  const more = refs.length - ORDERS_SHOWN;
+  return refs.slice(0, ORDERS_SHOWN).join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
 function Line({ person }: { person: Person }) {
   const { token } = useStore();
   return (
@@ -92,7 +100,7 @@ function Line({ person }: { person: Person }) {
         <Link href={`/w/${token}/events?q=${encodeURIComponent(person.email)}`}>{person.name ?? person.email}</Link>
         {person.name && <span className="quiet small">{person.email}</span>}
       </th>
-      <td className={styles.orders}>{person.orders.length ? person.orders.join(', ') : <span className="quiet">No order number</span>}</td>
+      <td className={styles.orders}>{orders(person.orders)}</td>
       <td className={styles.state}>
         {person.state === 'accepted' && person.acceptedAt && <Stamp>Accepted {clock(person.acceptedAt)}</Stamp>}
         {person.state === 'trying' && <Mark state="trying" />}
