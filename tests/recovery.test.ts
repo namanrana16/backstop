@@ -71,6 +71,7 @@ test('a failed extra copy never reopens a customer, alert or bulk action', async
   expect(v.alerts).toEqual([]);
   expect(v.followUp).toMatchObject({outstanding: 0, late: 0});
   expect(v.apps[0]).toMatchObject({ needsYou: 0, extraFailed: 1 });
+  expect(describe({ ...v, workerSeenAt: v.at }, String).tone).not.toBe('needs_you');
   expect(await sendAllAgain(pool, s.workspaceId, s.orders, v.apps[0]!.rejectionVersion)).toBe(0);
 });
 

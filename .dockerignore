@@ -6,3 +6,7 @@
 !lib/**
 !worker/
 !worker/**
+!scripts/
+!scripts/migrate.mjs
+!migrations/
+!migrations/**

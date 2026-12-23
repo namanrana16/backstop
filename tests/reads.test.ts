@@ -66,12 +66,12 @@ test('an old rejection stays in its own column when two apps join later', async 
   expect(html).toMatch(/Analytics.*Not connected then.*Orders.*Needs you.*Shipping.*Not connected then/);
 });
 
-test('the payload preview keeps large numeric ids and the original spacing', async () => {
+test('the payload preview is laid out in lines but keeps every number as it was sent', async () => {
   const store = await createStore(pool);
   const body = '{"id":  9007199254740993, "price": 1.00}';
   const raw = await readBody(pool, store.workspaceId, await arrive(store, body));
   const html = renderToStaticMarkup(createElement(PayloadPreview, { body: raw!.toString(), wrap: true }));
-  expect(html.replaceAll('&quot;', '"')).toContain(body);
+  expect(html.replaceAll('&quot;', '"')).toContain('{\n  "id": 9007199254740993,\n  "price": 1.00\n}');
 });
 
 test('the 101st most recent attempt is visible only for its workspace, event and delivery', async () => {

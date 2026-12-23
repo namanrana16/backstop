@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { transaction } from '../db';
 import { adapters } from '../sources';
 import type { Description } from '../sources/types';
 import type { SourceKind } from '../types';
@@ -30,7 +29,11 @@ interface Source {
   secret: string | null;
 }
 
-class CapacityError extends Error {}
+/** What the database says when there is no room. */
+const FULL: Record<string, string> = {
+  BS001: 'This practice store is full. Press "Start over" to empty it.',
+  BS002: 'There is no room for more practice events right now. Try again later.',
+};
 
 /**
  * Section 12 of the spec. Answers 200 only after the event and its deliveries are committed.
@@ -54,7 +57,8 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     const saved = await save(pool, source, request, description);
     return { status: 200, body: { id: saved.id, repeat: saved.repeat } };
   } catch (error) {
-    if (error instanceof CapacityError) return refuse(429, error.message);
+    const full = FULL[(error as { code?: string }).code ?? ''];
+    if (full) return refuse(429, full);
     console.error('Could not save an event:', (error as Error).message);
     return refuse(503, "We couldn't save this event. Please send it again.");
   }
@@ -109,70 +113,25 @@ function keptHeaders(headers: Headers): Record<string, string> {
   return Object.fromEntries([...headers].filter(([name]) => KEPT_HEADERS.test(name)));
 }
 
-function save(pool: pg.Pool, source: Source, { raw, headers }: ReceiveRequest, event: Description) {
-  return transaction(pool, async (db) => {
-    // If this runs out, Postgres itself undoes the work, so a 503 always means "not saved".
-    await db.query(`set local statement_timeout = '3s'`);
-    // Acquire this lock in a separate statement. Combining FOR UPDATE and an UPDATE of
-    // the same row in one CTE can deadlock concurrent saves on different tuple versions.
-    // Start over also takes this lock first. The insert sees a fresh snapshot after waiting.
-    await db.query('select id from workspaces where id = $1 for no key update', [source.workspace_id]);
-    const { rows } = await db.query<{ id: string; repeat: boolean; reserved: boolean; shared: boolean }>(
-      `with saved as (
-         insert into events (workspace_id, source_id, dedupe_key, type, headers, body, size,
-                             customer_name, customer_email, order_ref)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         on conflict (source_id, dedupe_key) do update set repeat_count = events.repeat_count + 1
-         -- xmax is 0 only for a row this statement inserted.
-         returning id, xmax <> 0 as repeat
-       ), delivered as (
-         insert into deliveries (event_id, app_id, delayed)
-         select saved.id, apps.id, apps.held_at is not null
-         from saved join apps on apps.workspace_id = $1
-         where not saved.repeat
-       ), source as (
-         update sources set last_good_at = now(), bad_signatures = 0 where id = $2
-       ), usage as (
-         update workspaces set used_events = used_events + 1, used_bytes = used_bytes + $7
-         where id = $1 and not (select repeat from saved)
-           and (not practice or (used_events < $11 and used_bytes < $12 and used_bytes + $7 <= $12))
-         returning practice
-       ), shared_usage as (
-         insert into worker_status (practice_bytes)
-         select $7 from usage where practice
-         on conflict (only_row) do update set practice_bytes = worker_status.practice_bytes + excluded.practice_bytes
-           where worker_status.practice_bytes < $13
-             and worker_status.practice_bytes + excluded.practice_bytes <= $13
-         returning only_row
-       )
-       select id, repeat, exists(select from usage) as reserved,
-              exists(select from usage where not practice) or exists(select from shared_usage) as shared
-       from saved`,
-      [
-        source.workspace_id,
-        source.id,
-        // With no id from the sender, two equal bodies may still be two events. Never merge them.
-        event.id ?? `none:${randomUUID()}`,
-        event.type,
-        JSON.stringify(keptHeaders(headers)),
-        raw,
-        raw.length,
-        event.customerName,
-        event.customerEmail,
-        event.orderRef,
-        PRACTICE_EVENTS,
-        PRACTICE_BYTES,
-        ALL_PRACTICE_BYTES,
-      ],
-    );
-    const saved = rows[0];
-    if (!saved) throw new Error('Workspace disappeared while saving.');
-    if (!saved.repeat && !saved.reserved) {
-      throw new CapacityError('This practice store is full. Press "Start over" to empty it.');
-    }
-    if (!saved.repeat && !saved.shared) {
-      throw new CapacityError('There is no room for more practice events right now. Try again later.');
-    }
-    return saved;
-  });
+/** One call, so that no lock waits for the network. All of it is saved, or none: migrations/005_save_event.sql. */
+async function save(pool: pg.Pool, source: Source, { raw, headers }: ReceiveRequest, event: Description) {
+  const { rows } = await pool.query<{ id: string; repeat: boolean }>(
+    `select id, repeat from save_event($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      source.workspace_id,
+      source.id,
+      // With no id from the sender, two equal bodies may still be two events. Never merge them.
+      event.id ?? `none:${randomUUID()}`,
+      event.type,
+      JSON.stringify(keptHeaders(headers)),
+      raw,
+      event.customerName,
+      event.customerEmail,
+      event.orderRef,
+      PRACTICE_EVENTS,
+      PRACTICE_BYTES,
+      ALL_PRACTICE_BYTES,
+    ],
+  );
+  return rows[0]!;
 }

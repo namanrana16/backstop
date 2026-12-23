@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import useSWR, { SWRConfig, type SWRConfiguration } from 'swr';
+import useSWR, { type SWRConfiguration } from 'swr';
 import { slowDownSeconds } from '@/lib/engine/policy';
 
 export class RequestError extends Error {
@@ -45,17 +45,15 @@ export async function request<T>(path: string, options?: RequestOptions): Promis
   return body as T;
 }
 
-// SWR skips interval refresh while an error is cached. Its error retry restarts polling.
+// SWR skips interval refresh while an error is cached, so the retry has to restart polling. Its own
+// waits double up to six minutes: too long for a page someone leaves open to see when things are back.
 export const retryOptions = {
-  errorRetryInterval: 1_500,
   shouldRetryOnError: (error: Error) =>
     error instanceof RequestError && ([0, 408, 425, 429].includes(error.status) || error.status >= 500),
-  onErrorRetry(error: Error, key, config, revalidate, options) {
-    if (error instanceof RequestError && error.retryAfterMs !== undefined) {
-      setTimeout(revalidate, error.retryAfterMs, options);
-    } else {
-      SWRConfig.defaultValue.onErrorRetry(error, key, config, revalidate, options);
-    }
+  onErrorRetry(error: Error, _key, _config, revalidate, options) {
+    const asked = error instanceof RequestError ? error.retryAfterMs : undefined;
+    const wait = Math.min(10_000, 1_500 * 2 ** Math.min(options.retryCount - 1, 3));
+    setTimeout(revalidate, asked ?? wait * (0.75 + Math.random() / 2), options);
   },
 } satisfies SWRConfiguration;
 

@@ -78,7 +78,8 @@ function Events() {
         <Search value={filter.q} onChange={(q) => change({ q })} />
         <fieldset className={styles.states}>
           <legend className="visuallyHidden">State</legend>
-          {STATES.map(([value, label]) => (
+          {/* Rare, so it only takes up space when there are some. */}
+          {STATES.filter(([value]) => value !== 'extra_failed' || filter.state === value || now?.apps.some((app) => app.extraFailed)).map(([value, label]) => (
             <label key={label}>
               <input type="radio" name="state" checked={filter.state === value} onChange={() => change({ state: value })} />
               <span>{label}</span>

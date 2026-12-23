@@ -4,12 +4,12 @@ Status: built on 23 December 2026. The following corrections from [functional QA
 
 ### Recovery rules, December 24
 
-- A rejection stays unresolved across retries until the app accepts it. A rejected manual copy after an earlier acceptance is shown separately. It never puts that customer back on the outstanding list. All further resends of an accepted copy require confirmation.
+- A rejection stays unresolved across retries until the app accepts it. A rejected manual copy after an earlier acceptance is shown on that app's row, and never puts the customer back on the outstanding list or takes over the headline: nothing is needed from her. All further resends of an accepted copy require confirmation.
 - Send all uses a snapshot of the rejected deliveries and their attempts. Stale submissions cannot retry new failures. An explicit resend starts a new generation. A late success only settles its own generation.
 - Use a current rejection's status and response together. Show when messages are suppressed or exhausted. During recovery, distinguish retries in progress from new requests for intervention. Count late arrivals over 24 hours and report hold duration separately.
-- Keep the longest active rate-limit deadline even for manual retries. A paused worker means queued, with no immediate retry actions. Retry transient page errors automatically.
+- Keep the longest active rate-limit deadline even for manual retries. A paused worker means queued, with no immediate retry actions. Retry transient page errors automatically, never more than about 10 seconds apart.
 - Unrouted events stay visible until an operator explicitly backfills them. The operator can change a URL or rotate a source secret without losing the existing identity. Reserve practice capacity atomically on insertion and return it on reset or deletion.
-- Match historical columns by app ID, display raw payload text faithfully, and allow paging back through every attempt. The last chosen Practice mode wins even during rapid keyboard changes.
+- Match historical columns by app ID, show payloads laid out in lines with every number exactly as sent, and allow paging back through every attempt. The last chosen Practice mode wins even during rapid keyboard changes.
 Requirement IDs (P1, T2, ...) refer to [REQUIREMENTS.md](../REQUIREMENTS.md). The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
 
 Part 1 says what we are building and how it must behave. Part 2 says how.
@@ -181,7 +181,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 |---|---|
 | **Send again**, one event to one app | A delivery that needs her. Also an accepted one, after "Orders app already accepted this. It may act on it twice." |
 | **Send all again**, per app | Every delivery that needs her for that app |
-| **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due |
+| **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due. Off while the app has asked us to wait (429) |
 
 The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
 
@@ -320,8 +320,8 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 3. Check the signature over the raw bytes, comparing in constant time. Bad: count it in `bad_signatures`, answer 401. Nothing is stored, so a forged request can't block the real event.
 4. Work out the event's id: Stripe `id` in the body, Shopify `X-Shopify-Webhook-Id`, GitHub `X-GitHub-Delivery`, Custom `Idempotency-Key`. **With none, use a random key.** Never a hash of the body: two identical bodies can be two real events.
 5. Read type, customer and order inside a try/catch. Remove NUL characters and broken surrogates from every value taken from outside, or Postgres refuses the row and the event is lost on every retry. Failing to understand an event must never stop it being saved.
-6. Save in one SQL statement: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
-7. After it commits answer 200 with `{ id, repeat }`. The 3 s limit is Postgres's `statement_timeout`, so a timeout means nothing was saved. Any database error: 503.
+6. Save in one call to the database function `save_event`, so that its locks never wait for the network (100 events at once, 40 ms away: 24 refused before, none after). It locks the workspace, then does this: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
+7. After it commits answer 200 with `{ id, repeat }`. The function gives up on its own work if it took over 3 s, so a timeout means nothing was saved. Any database error: 503.
 
 Keep only useful headers: content type, user agent, and the sender's own. Never cookies or authorization.
 

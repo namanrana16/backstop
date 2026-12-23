@@ -49,9 +49,9 @@ npm test                   # wipes the test database
 
 Keep the three in the same part of the world: every delivery makes several trips to the database.
 
-1. **Supabase:** create the project, turn off the Data API, then run `npm run migrate` from your computer.
+1. **Supabase:** create the project. Turn off the Data API, which we don't use. Row security is on for every table as a second lock.
 2. **Vercel:** import the repo. Set `DATABASE_URL` and `PUBLIC_URL`, and set the function region near the database.
-3. **Railway:** a new service from the same repo. Start command `node --import tsx worker/index.ts`. Set `DATABASE_URL_DIRECT`, `PUBLIC_URL`, and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` so that a deploy lets running requests finish.
+3. **Railway:** a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT` and `PUBLIC_URL`.
 
 The site says "Deliveries are paused on our side" until the worker is running.
 
@@ -61,9 +61,13 @@ Only whoever runs Backstop can point it at an address, so visitors can't make th
 
 ```
 npm run operator -- workspace "Riya's store"
-npm run operator -- source <workspace> stripe "Stripe" --secret whsec_...
 npm run operator -- app <workspace> "Orders app" https://... --customers-notice
+npm run operator -- source <workspace> stripe "Stripe" --secret whsec_...
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
+npm run operator -- list <workspace>                              # the ids the next three need
+npm run operator -- app-url <workspace> <app> https://...         # the app moved; what waits goes there
+npm run operator -- source-secret <workspace> <source> --secret whsec_...
+npm run operator -- backfill <workspace> <app>                    # events that arrived before any app
 ```
 
 ## Known problems

@@ -52,6 +52,19 @@ Written by Claude as a log. Check it against the session before using any of it,
 - A load script that reported success when every event had been refused. Found by accident, by pointing it at the wrong address.
 - **A real 20-minute outage**, on the build machine, no browser open: Orders app answered 503 from 20:59:42 to 21:19:44 while 40 events arrived. Analytics app got all 40 as they came. Orders app got all 40 within 42 seconds of coming back, with no clicks. No message was sent, on purpose: the first one goes out after 30 minutes. Not yet repeated on the live hosts.
 
+## The night of 24 December: Astra, then Claude
+
+**Eighth prompt:** "astra has started the build and made some changes. resume the work from that. Try to continue the deployment as well using the services mentioned in the plan." **Ninth:** "Continue, using Vercel, Supabase, and Railway". **Tenth:** "Also create a github repo and make a branch named dev-1 and work on that".
+
+- **Astra tested Claude's build like a user and a database, and found what Claude's own reviews had missed.** The worst: pressing "Send it again" on an app that was still refusing sent Riya an all-clear. The page also stopped refreshing for good after one failed request. Report: `docs/design/reviews/06-functional-qa.md`.
+- Astra then fixed them, with 33 new tests. Claude read every change and kept nearly all of it.
+- **Claude found four faults in Astra's fixes by running them.**
+  - Saving took a shared lock across several trips to the database. With the database 40 ms away, 24 of 100 simultaneous events were refused. Claude's earlier version refused 8, so it was wrong too, and testing on one machine had hidden it. Now the whole save is one call: none refused, and 0.36 s instead of 6.5.
+  - After a long outage the page could wait six minutes before asking again. Now about 10 seconds at most.
+  - Payloads were shown as one long line, to protect long numbers. Now they are laid out and the numbers are still exact.
+  - A refused extra copy turned the headline red with no way to clear it.
+- Claude's first version of that layout code was so slow on 4 MB that the tests hung. The test for it was the only reason anyone noticed.
+
 ## Still needed from you
 
 - A decision you made **against** the AI's suggestion. A strong candidate: you didn't accept Claude's plan and brought in a second model to challenge it. Write why in your own words. A decision about the product itself would be stronger still.

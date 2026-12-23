@@ -163,14 +163,6 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     };
   }
 
-  const extra = apps.find((app) => app.extraFailed);
-  if (extra) {
-    return {
-      tone: 'needs_you',
-      text: `${extra.name} turned down ${count(extra.extraFailed, 'extra copy', 'extra copies')}.`,
-      detail: 'The original deliveries were accepted. Review the attempts before sending another copy.',
-    };
-  }
   const back = apps.filter((app) => app.lastHold).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
     const { from, to } = back.lastHold;

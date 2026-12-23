@@ -22,11 +22,18 @@ test('the first transient failure schedules another read within three seconds', 
   vi.useFakeTimers();
   const retry = vi.fn();
   const options = { retryCount: 1, dedupe: true };
-  const config = { ...SWRConfig.defaultValue, ...retryOptions };
-  retryOptions.onErrorRetry(new RequestError(503, ''), '/now', config, retry, options);
+  retryOptions.onErrorRetry(new RequestError(503, ''), '/now', SWRConfig.defaultValue, retry, options);
   expect(retry).not.toHaveBeenCalled();
   vi.advanceTimersByTime(3_000);
   expect(retry).toHaveBeenCalledWith(options);
+});
+
+test('after a long outage the page still asks every few seconds', () => {
+  vi.useFakeTimers();
+  const retry = vi.fn();
+  retryOptions.onErrorRetry(new RequestError(0, ''), '/now', SWRConfig.defaultValue, retry, { retryCount: 200, dedupe: true });
+  vi.advanceTimersByTime(12_500);
+  expect(retry).toHaveBeenCalledOnce();
 });
 
 test.each([

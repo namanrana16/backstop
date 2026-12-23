@@ -128,7 +128,8 @@ After slices 5 and 8, run `goldfish-user` against the live address with the goal
 ## 7. Where the build differs from this plan
 
 - It was built in one claude.ai session on the evening of 23 December, not in Claude Code over four days. So that chat is the main session to submit, and `npm run sessions` will not find it.
-- Nothing has run on Vercel, Supabase or Railway yet. Speeds and limits there are untested. Everything in section 5 has to be repeated on the live address.
+- Then GPT Astra reviewed the running product, found faults in it and fixed them; Claude checked that work and fixed what it found in turn. See [review 06](design/reviews/06-functional-qa.md) and `ai/notes.md`.
+- Everything in section 5 has to be repeated on the live address: speeds and limits there are untested.
 - You haven't read the code yet, and you will be asked to change it live. Reading it is now the most important job. Start with `lib/engine/policy.ts`, then `lane.ts`, then `receive.ts`.
 
 ## 8. What is left
