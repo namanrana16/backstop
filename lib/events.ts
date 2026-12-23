@@ -1,5 +1,4 @@
 import type pg from 'pg';
-import type { DeliveryState } from './types';
 import type { AttemptView, EventRow, EventView } from './view';
 
 export const PAGE_SIZE = 50;
@@ -7,21 +6,15 @@ const ATTEMPTS_SHOWN = 100;
 
 export interface EventFilter {
   app?: string;
-  state?: 'open' | 'needs_you' | 'accepted';
+  state?: 'open' | 'needs_you' | 'accepted' | 'extra_failed';
   search?: string;
   /** The last event of the previous page. */
   before?: string;
 }
 
-const STATES: Record<NonNullable<EventFilter['state']>, DeliveryState[]> = {
-  open: ['waiting', 'sending'],
-  needs_you: ['needs_you'],
-  accepted: ['accepted'],
-};
-
 const DELIVERIES = `
   select json_agg(json_build_object('appId', a.id, 'app', a.name, 'colour', a.colour, 'state', d.state,
-           'status', d.last_status, 'delayed', d.delayed) order by a.created_at, a.id)
+           'status', d.last_status, 'delayed', d.delayed, 'acceptedAt', d.accepted_at) order by a.created_at, a.id)
   from deliveries d join apps a on a.id = d.app_id where d.event_id = e.id`;
 
 export async function listEvents(pool: pg.Pool, workspaceId: string, filter: EventFilter): Promise<{ events: EventRow[]; more: boolean }> {
@@ -31,13 +24,18 @@ export async function listEvents(pool: pg.Pool, workspaceId: string, filter: Eve
      from events e join sources s on s.id = e.source_id
      where e.workspace_id = $1
        and ($2 = '' or e.customer_name ilike $3 or e.customer_email ilike $3 or e.order_ref ilike $3 or e.id::text ilike $3 or e.dedupe_key ilike $3)
-       and (($4::uuid is null and $5::text[] is null) or exists (
-         select 1 from deliveries d where d.event_id = e.id and ($4::uuid is null or d.app_id = $4) and ($5::text[] is null or d.state = any($5))))
+       and (($4::uuid is null and $5::text is null) or exists (
+         select 1 from deliveries d where d.event_id = e.id and ($4 is null or d.app_id = $4)
+         and ($5 is null
+           or ($5 = 'open' and d.state in ('waiting', 'sending'))
+           or ($5 = 'needs_you' and d.accepted_at is null and d.state = 'needs_you')
+           or ($5 = 'accepted' and d.accepted_at is not null)
+           or ($5 = 'extra_failed' and d.accepted_at is not null and d.state = 'needs_you'))))
        and ($6::uuid is null or (e.received_at, e.id) < (select received_at, id from events where id = $6 and workspace_id = $1))
      order by e.received_at desc, e.id desc limit $7`,
     [
       workspaceId, search, `%${search.replace(/[\\%_]/g, '\\$&')}%`,
-      filter.app ?? null, filter.state ? STATES[filter.state] : null, filter.before ?? null, PAGE_SIZE + 1,
+      filter.app ?? null, filter.state ?? null, filter.before ?? null, PAGE_SIZE + 1,
     ],
   );
   return { events: rows.slice(0, PAGE_SIZE).map(toRow), more: rows.length > PAGE_SIZE };
@@ -53,7 +51,9 @@ const toRow = (row: Raw): EventRow => ({
   customerName: row.customer_name,
   customerEmail: row.customer_email,
   orderRef: row.order_ref,
-  deliveries: row.deliveries ?? [],
+  deliveries: (row.deliveries ?? []).map((d: EventRow['deliveries'][number]) => ({
+    ...d, acceptedAt: d.acceptedAt ? new Date(d.acceptedAt).toISOString() : null,
+  })),
 });
 
 export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: string): Promise<EventView | undefined> {
@@ -67,7 +67,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
   if (!event) return undefined;
   const { rows: deliveries } = await pool.query(
     `select d.id, d.state, d.accepted_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at,
-            case when d.state <> 'waiting' then null when a.held_at is not null then a.next_probe_at
+            case when d.state <> 'waiting' then null when a.held_at is not null then greatest(a.next_probe_at, a.resume_after)
                  else greatest(d.next_try_at, a.resume_after) end as next_try
      from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at, a.id`,
     [eventId],
@@ -99,6 +99,21 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
       attempts: attempts.filter((attempt: Raw) => attempt.delivery_id === delivery.id).map(toAttempt),
     })),
   };
+}
+
+/** Attempt numbers only grow, so a new try cannot shift a page of older ones. */
+export async function readEarlierAttempts(
+  pool: pg.Pool, workspaceId: string, eventId: string, deliveryId: string, before: number,
+): Promise<AttemptView[]> {
+  const { rows } = await pool.query(
+    `select t.* from attempts t
+     join deliveries d on d.id = t.delivery_id
+     join events e on e.id = d.event_id
+     where e.workspace_id = $1 and e.id = $2 and d.id = $3 and t.number < $4
+     order by t.number desc limit $5`,
+    [workspaceId, eventId, deliveryId, before, ATTEMPTS_SHOWN],
+  );
+  return rows.reverse().map(toAttempt);
 }
 
 const toAttempt = (attempt: Raw): AttemptView => ({

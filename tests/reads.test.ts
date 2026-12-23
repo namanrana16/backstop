@@ -1,9 +1,15 @@
-import { expect, test } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, test, vi } from 'vitest';
+import { POST as resend } from '@/app/api/w/[ws]/deliveries/[id]/send-again/route';
+import { EventCopies } from '@/app/w/[ws]/events/EventCopies';
+import { PayloadPreview } from '@/app/w/[ws]/events/[id]/PayloadPreview';
 import { Problem } from '@/lib/api';
+import * as db from '@/lib/db';
 import { openPool, transaction } from '@/lib/db';
 import { claim, emptyStore, finish } from '@/lib/engine/lane';
 import { receive } from '@/lib/engine/receive';
-import { listEvents, PAGE_SIZE, readBody, readEvent } from '@/lib/events';
+import { listEvents, PAGE_SIZE, readBody, readEarlierAttempts, readEvent } from '@/lib/events';
 import { findWorkspace, readNow } from '@/lib/now';
 import { requirePractice } from '@/lib/practice/practice';
 import { createStore, useDatabase, type Store } from './helpers';
@@ -42,6 +48,101 @@ test('a search for % finds a percent sign, not everything', async () => {
   const store = await createStore(pool);
   await arrive(store);
   expect((await listEvents(pool, store.workspaceId, { search: '%' })).events).toEqual([]);
+});
+
+test('an old rejection stays in its own column when two apps join later', async () => {
+  const store = await createStore(pool);
+  await pool.query('delete from apps where id = $1', [store.analytics]);
+  await arrive(store);
+  const [claimed] = await claim(pool, store.orders);
+  await finish(pool, claimed!, { status: 422, durationMs: 1 });
+  const [old] = (await listEvents(pool, store.workspaceId, {})).events;
+  const apps = [
+    { id: store.analytics, name: 'Analytics', colour: 'pink' },
+    { id: store.orders, name: 'Orders', colour: 'canary' },
+    { id: 'shipping', name: 'Shipping', colour: 'sky' },
+  ];
+  const html = renderToStaticMarkup(createElement(EventCopies, { apps, deliveries: old!.deliveries }));
+  expect(html).toMatch(/Analytics.*Not connected then.*Orders.*Needs you.*Shipping.*Not connected then/);
+});
+
+test('the payload preview keeps large numeric ids and the original spacing', async () => {
+  const store = await createStore(pool);
+  const body = '{"id":  9007199254740993, "price": 1.00}';
+  const raw = await readBody(pool, store.workspaceId, await arrive(store, body));
+  const html = renderToStaticMarkup(createElement(PayloadPreview, { body: raw!.toString(), wrap: true }));
+  expect(html.replaceAll('&quot;', '"')).toContain(body);
+});
+
+test('the 101st most recent attempt is visible only for its workspace, event and delivery', async () => {
+  const store = await createStore(pool);
+  const other = await createStore(pool);
+  const eventId = await arrive(store);
+  const deliveryId = (await readEvent(pool, store.workspaceId, eventId))!.deliveries[0]!.id;
+  await pool.query(
+    `insert into attempts (delivery_id, number, kind, status, result)
+     select $1, n, 'retry', 503, 'trouble' from generate_series(1, 101) n`,
+    [deliveryId],
+  );
+  const delivery = (await readEvent(pool, store.workspaceId, eventId))!.deliveries[0]!;
+  expect(delivery.tries).toBe(101);
+  expect(delivery.attempts.map((attempt) => attempt.number)).toEqual(Array.from({ length: 100 }, (_, i) => i + 2));
+  const before = delivery.attempts[0]!.number;
+  expect(await readEarlierAttempts(pool, store.workspaceId, eventId, deliveryId, before)).toMatchObject([{ number: 1, status: 503 }]);
+  expect(await readEarlierAttempts(pool, other.workspaceId, eventId, deliveryId, before)).toEqual([]);
+  expect(await readEarlierAttempts(pool, store.workspaceId, await arrive(store), deliveryId, before)).toEqual([]);
+  await pool.query(
+    `insert into attempts (delivery_id, number, kind)
+     select $1, n, 'retry' from generate_series(102, 202) n`,
+    [deliveryId],
+  );
+  const middle = await readEarlierAttempts(pool, store.workspaceId, eventId, deliveryId, 103);
+  expect(middle.map((attempt) => attempt.number)).toEqual(Array.from({ length: 100 }, (_, i) => i + 3));
+  expect(await readEarlierAttempts(pool, store.workspaceId, eventId, deliveryId, before)).toMatchObject([{ number: 1 }]);
+});
+
+test('a rejected extra copy stays accepted and only an explicit confirmation can send another', async () => {
+  const store = await createStore(pool);
+  const eventId = await arrive(store);
+  const orders = async () => (await readEvent(pool, store.workspaceId, eventId))!.deliveries.find((d) => d.appId === store.orders)!;
+  const [first] = await claim(pool, store.orders);
+  await finish(pool, first!, { status: 200, durationMs: 1 });
+  const original = await orders();
+  const send = async (confirmDuplicate?: unknown) => {
+    const { id, lastTriedAt } = await orders();
+    const response = await resend(new Request('http://localhost/', {
+      method: 'POST', body: JSON.stringify({ lastTriedAt, confirmDuplicate }),
+    }), { params: Promise.resolve({ ws: store.token, id }) });
+    return (await response.json()).sent;
+  };
+  const mock = vi.spyOn(db, 'database').mockReturnValue(pool);
+  try {
+    expect(await send()).toBe(0);
+    expect(await send(true)).toBe(1);
+    // The copy is on its way, while the original remains accepted.
+    expect((await listEvents(pool, store.workspaceId, { app: store.orders, state: 'open' })).events).toHaveLength(1);
+    expect((await listEvents(pool, store.workspaceId, { app: store.orders, state: 'accepted' })).events).toHaveLength(1);
+    const [extra] = await claim(pool, store.orders);
+    await finish(pool, extra!, { status: 422, durationMs: 1 });
+    expect(await orders()).toMatchObject({ state: 'needs_you', acceptedAt: original.acceptedAt });
+    const filter = { app: store.orders };
+    expect((await listEvents(pool, store.workspaceId, { ...filter, state: 'needs_you' })).events).toEqual([]);
+    expect((await listEvents(pool, store.workspaceId, { ...filter, state: 'accepted' })).events).toHaveLength(1);
+    const failed = await listEvents(pool, store.workspaceId, { ...filter, state: 'extra_failed' });
+    expect(failed.events[0]?.deliveries.find((d) => d.appId === store.orders)).toMatchObject({
+      acceptedAt: original.acceptedAt, state: 'needs_you', status: 422,
+    });
+    const html = renderToStaticMarkup(createElement(EventCopies, {
+      apps: (await now(store)).apps, deliveries: failed.events[0]!.deliveries,
+    }));
+    expect(html).toMatch(/Accepted.*Extra copy turned down/);
+    expect(html).not.toContain('Needs you');
+    expect(await send()).toBe(0);
+    expect(await send('true')).toBe(0);
+    expect(await send(true)).toBe(1);
+  } finally {
+    mock.mockRestore();
+  }
 });
 
 test("Now shows the app's own reason for turning an event down", async () => {

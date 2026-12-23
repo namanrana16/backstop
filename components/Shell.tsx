@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { PracticeMode } from '@/lib/types';
 import type { NowView } from '@/lib/view';
 import { Button } from './Button';
-import { clock, request, useAction, useLive } from './live';
+import { clock, request, retryOptions, useAction, useLive } from './live';
 import { Panel } from './Panel';
 import styles from './Shell.module.css';
 
@@ -14,6 +15,7 @@ interface StoreContext {
   api: string;
   now: NowView | undefined;
   refresh: () => Promise<unknown>;
+  modes: ReturnType<typeof usePracticeModes>;
   openPanel: () => void;
 }
 
@@ -25,10 +27,39 @@ export function useStore(): StoreContext {
   return store;
 }
 
+/** Keep each app's latest choice and its single in-flight save alive across panel closes. */
+function usePracticeModes(api: string, refresh: () => Promise<unknown>) {
+  const pending = useRef(new Map<string, PracticeMode>());
+  const [apps, setApps] = useState<Record<string, { choice?: PracticeMode; error?: string }>>({});
+  const choose = async (id: string, choice: PracticeMode) => {
+    const latest = pending.current;
+    const saving = latest.has(id);
+    latest.set(id, choice);
+    setApps((state) => ({ ...state, [id]: { choice } }));
+    if (saving) return;
+
+    while (latest.has(id)) {
+      const mode = latest.get(id)!;
+      let error: string | undefined;
+      try {
+        await request(`${api}/practice/apps/${id}`, { method: 'PATCH', body: { mode } });
+        if (latest.get(id) === mode) await refresh();
+      } catch (problem) {
+        error = (problem as Error).message;
+      }
+      if (latest.get(id) !== mode) continue;
+      latest.delete(id);
+      setApps((state) => ({ ...state, [id]: { error } }));
+    }
+  };
+  return { apps, choose, saving: Object.values(apps).some((app) => app.choice) };
+}
+
 /** Everything around a workspace's pages. It also holds the live state, so the panel works on every page. */
 export function Shell({ token, children }: { token: string; children: ReactNode }) {
   const api = `/api/w/${token}`;
   const { data: now, error, refresh } = useLive<NowView>(`${api}/now`);
+  const modes = usePracticeModes(api, refresh);
   const [panel, setPanel] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const router = useRouter();
@@ -58,7 +89,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   if (error?.status === 404) return <Missing />;
 
   return (
-    <Store.Provider value={{ token, api, now, refresh, openPanel: () => setPanel(true) }}>
+    <Store.Provider value={{ token, api, now, refresh, modes, openPanel: () => setPanel(true) }}>
       <div className={panel ? `${styles.frame} ${styles.withPanel}` : styles.frame}>
         <div className={styles.main}>
           <header className={styles.header}>
@@ -79,7 +110,8 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
           </header>
           {error && now && (
             <p className={styles.stale} role="status">
-              Can&apos;t reach Backstop. This is how things stood at {clock(now.at, true)}. Trying again.
+              {error.status === 429 ? 'Too many requests.' : "Can't reach Backstop."} This is how things stood at {clock(now.at, true)}.
+              {retryOptions.shouldRetryOnError(error) ? ' Trying again.' : ` ${error.message}`}
             </p>
           )}
           <main className={styles.content}>

@@ -532,8 +532,8 @@ describe('sending again', () => {
     await turnDown(store, 100);
     await drain(pool, store.analytics, 200);
 
-    expect(await sendAllAgain(pool, store.workspaceId, store.orders)).toBe(100);
-    expect(await sendAllAgain(pool, store.workspaceId, store.orders)).toBe(0);
+    expect(await sendAllAgain(pool, store.workspaceId, store.orders, '100')).toBe(100);
+    expect(await sendAllAgain(pool, store.workspaceId, store.orders, '100')).toBe(0);
     const resent = await drain(pool, store.orders, 200);
 
     expect(resent).toHaveLength(100);
@@ -571,7 +571,7 @@ describe('sending again', () => {
     const seen = await deliveryOf(pool, event, store.orders);
 
     expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(0);
-    expect(await sendAllAgain(pool, store.workspaceId, store.orders)).toBe(0);
+    expect(await sendAllAgain(pool, store.workspaceId, store.orders, '0')).toBe(0);
     expect(await deliveryOf(pool, event, store.orders)).toMatchObject({ state: 'sending', lease_token: claimed.leaseToken });
   });
 
@@ -581,7 +581,8 @@ describe('sending again', () => {
     await elapse(pool, 100);
     const seen = await deliveryOf(pool, event, store.orders);
 
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text, true)).toBe(1);
     await answer(pool, [await claimOne(pool, store.orders)], 200);
     expect((await deliveryOf(pool, event, store.orders)).accepted_at).toEqual(seen.accepted_at);
   });
@@ -591,7 +592,7 @@ describe('sending again', () => {
     const [event] = await turnDown(store, 1);
     await pool.query('update deliveries set tries = 7');
     await elapse(pool, 7200);
-    await sendAllAgain(pool, store.workspaceId, store.orders);
+    await sendAllAgain(pool, store.workspaceId, store.orders, '1');
     const { id, tries } = await deliveryOf(pool, event!, store.orders);
 
     expect(tries).toBe(0);
@@ -606,13 +607,14 @@ describe('sending again', () => {
     expect(await claimOne(pool, store.orders)).toMatchObject({ kind: 'probe' });
   });
 
-  test('"try now" on a waiting app makes what waits due, even after a 429', async () => {
+  test('"try now" cannot bypass a 429', async () => {
     const store = await createStore(pool);
     await sendEvents(pool, store, 2);
     await answer(pool, await claim(pool, store.orders), 429, '600');
 
-    expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(2);
-    expect((await appRow(pool, store.orders)).resume_after).toBeNull();
+    expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(0);
+    expect(await claim(pool, store.orders)).toEqual([]);
+    await elapse(pool, 601);
     expect(await claim(pool, store.orders)).toHaveLength(2);
   });
 });
@@ -631,9 +633,9 @@ describe("another workspace's ids", () => {
     const before = await rows();
 
     expect(await sendAgain(pool, other.workspaceId, seen.id, seen.tried_text)).toBe(0);
-    expect(await sendAllAgain(pool, other.workspaceId, mine.orders)).toBe(0);
+    expect(await sendAllAgain(pool, other.workspaceId, mine.orders, '1')).toBe(0);
     expect(await rows()).toEqual(before);
-    expect(await sendAllAgain(pool, mine.workspaceId, mine.orders)).toBe(1);
+    expect(await sendAllAgain(pool, mine.workspaceId, mine.orders, '1')).toBe(1);
   });
 
   test('cannot "try now"', async () => {

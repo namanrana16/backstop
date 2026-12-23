@@ -14,6 +14,9 @@ export interface AppView {
   open: number;
   sending: number;
   needsYou: number;
+  rejectionVersion: string;
+  extraFailed: number;
+  rateLimited: boolean;
   oldestOpen: string | null;
   nextTry: string | null;
   /** The latest hold that ended in the last 24 hours. */
@@ -32,7 +35,7 @@ export interface AlertView {
   openedAt: string;
   /** What the app said about the last event it turned down. */
   said: string | null;
-  message: 'sent' | 'sending' | 'failing' | 'no_address';
+  message: 'sent' | 'sending' | 'failing' | 'no_address' | 'cooldown' | 'stopped';
 }
 
 export interface Person {
@@ -77,7 +80,7 @@ export interface EventRow {
   customerName: string | null;
   customerEmail: string | null;
   orderRef: string | null;
-  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; delayed: boolean }[];
+  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; delayed: boolean; acceptedAt: string | null }[];
 }
 
 export interface AttemptView {

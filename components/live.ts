@@ -1,25 +1,63 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import useSWR from 'swr';
+import useSWR, { SWRConfig, type SWRConfiguration } from 'swr';
+import { slowDownSeconds } from '@/lib/engine/policy';
 
 export class RequestError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly retryAfterMs?: number) {
     super(message);
   }
 }
 
-export async function request<T>(path: string, options?: { method?: string; body?: unknown }): Promise<T> {
+type RequestOptions = { method?: string; body?: unknown };
+
+async function fetchResponse(path: string, options?: RequestOptions): Promise<Response> {
   const response = await fetch(path, {
     method: options?.method ?? 'GET',
     ...(options?.body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(options.body) }),
   }).catch(() => {
     throw new RequestError(0, "Can't reach Backstop. Check your connection and try again.");
   });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const delay = response.status === 429
+      ? 1_000 * slowDownSeconds(response.headers.get('retry-after'), new Date(response.headers.get('date') ?? Date.now()))
+      : undefined;
+    throw new RequestError(response.status, body?.error ?? "Backstop couldn't do that. Try again in a moment.", delay);
+  }
+  return response;
+}
+
+export async function requestText(path: string): Promise<string> {
+  const response = await fetchResponse(path);
+  return response.text().catch(() => {
+    throw new RequestError(0, "Couldn't read Backstop's answer. Try again in a moment.");
+  });
+}
+
+export async function request<T>(path: string, options?: RequestOptions): Promise<T> {
+  const response = await fetchResponse(path, options);
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new RequestError(response.status, body?.error ?? "Backstop couldn't do that. Try again in a moment.");
+  if (body === null && (options?.method ?? 'GET') === 'GET') {
+    throw new RequestError(0, "Couldn't read Backstop's answer. Try again in a moment.");
+  }
   return body as T;
 }
+
+// SWR skips interval refresh while an error is cached. Its error retry restarts polling.
+export const retryOptions = {
+  errorRetryInterval: 1_500,
+  shouldRetryOnError: (error: Error) =>
+    error instanceof RequestError && ([0, 408, 425, 429].includes(error.status) || error.status >= 500),
+  onErrorRetry(error: Error, key, config, revalidate, options) {
+    if (error instanceof RequestError && error.retryAfterMs !== undefined) {
+      setTimeout(revalidate, error.retryAfterMs, options);
+    } else {
+      SWRConfig.defaultValue.onErrorRetry(error, key, config, revalidate, options);
+    }
+  },
+} satisfies SWRConfiguration;
 
 /**
  * Asks again every 2 seconds while the tab is visible, and keeps the old answer on screen meanwhile.
@@ -29,7 +67,7 @@ export function useLive<T extends { at: string }>(path: string) {
   const { data, error, isLoading, mutate } = useSWR<T, RequestError>(path, (key: string) => request<T>(key), {
     refreshInterval: 2_000,
     keepPreviousData: true,
-    shouldRetryOnError: false, // The interval already asks again.
+    ...retryOptions,
   });
   const at = useServerTime(data?.at, Boolean(error));
   return { data: data && at ? { ...data, at } : data, error, isLoading, refresh: () => mutate() };

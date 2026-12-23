@@ -21,11 +21,6 @@ export async function closeAppAlert(db: Db, appId: string, kind: AlertKind) {
 
 /** Opens and closes the alerts that depend on time passing, not on an answer arriving. */
 export async function sweepAlerts(pool: pg.Pool): Promise<void> {
-  await pool.query(
-    `update alerts set closed_at = now()
-     where kind = 'turned_down' and closed_at is null
-       and not exists (select 1 from deliveries d where d.app_id = alerts.app_id and d.state = 'needs_you')`,
-  );
   await sweepOverdue(pool);
   await sweepSource(pool, 'signatures', `s.bad_signatures > 0 and s.bad_signature_at > now() - interval '24 hours'`);
   await sweepSource(pool, 'too_large', `s.too_large_at > now() - interval '24 hours'`);

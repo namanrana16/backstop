@@ -5,11 +5,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 import { Button } from '@/components/Button';
-import { clock, request } from '@/components/live';
-import { Mark } from '@/components/Mark';
+import { clock, request, retryOptions } from '@/components/live';
 import { useStore } from '@/components/Shell';
 import type { EventRow } from '@/lib/view';
 import { SOURCE_NAMES, typeName } from '@/lib/words';
+import { EventCopies, type Column } from './EventCopies';
 import styles from './events.module.css';
 
 interface Page {
@@ -31,6 +31,7 @@ const STATES = [
   ['open', 'On the way'],
   ['needs_you', 'Needs you'],
   ['accepted', 'Accepted'],
+  ['extra_failed', 'Failed extra copies'],
 ] as const;
 
 function Events() {
@@ -54,13 +55,21 @@ function Events() {
     },
     (path: string) => request<Page>(path),
     // New events push older ones onto the next page, so every page shown is asked for again.
-    { refreshInterval: (pages) => ((pages?.length ?? 1) > 1 ? 6_000 : 2_000), revalidateAll: true, keepPreviousData: true, shouldRetryOnError: false },
+    { refreshInterval: (pages) => ((pages?.length ?? 1) > 1 ? 6_000 : 2_000), revalidateAll: true, keepPreviousData: true, ...retryOptions },
   );
   useEffect(() => {
     document.title = 'Events, Backstop';
   }, []);
 
   const events = data?.flatMap((page) => page.events) ?? [];
+  // The Events request can finish before Now learns about a newly connected app.
+  const columns = new Map<string, Column>(now?.apps.map((app) => [app.id, app]));
+  for (const event of events) {
+    for (const { appId, app, colour } of event.deliveries) {
+      if (!columns.has(appId)) columns.set(appId, { id: appId, name: app, colour });
+    }
+  }
+  const apps = [...columns.values()];
   const more = data?.at(-1)?.more ?? false;
   return (
     <div className={styles.page}>
@@ -80,7 +89,7 @@ function Events() {
           <span className="visuallyHidden">App</span>
           <select value={filter.app} onChange={(event) => change({ app: event.target.value })}>
             <option value="">Every app</option>
-            {now?.apps.map((app) => (
+            {apps.map((app) => (
               <option key={app.id} value={app.id}>
                 {app.name}
               </option>
@@ -89,7 +98,7 @@ function Events() {
         </label>
       </div>
 
-      {error && !data && <p role="alert">{error.message}</p>}
+      {error && <p role="alert">{error.message}</p>}
       {isLoading && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
       {data && events.length === 0 && <Nothing search={filter.q} filtered={filtered} clear={() => router.replace(`/w/${token}/events`)} />}
       {events.length > 0 && (
@@ -99,12 +108,12 @@ function Events() {
             <span>Event</span>
             <span>Customer</span>
             <span className={styles.copies}>
-              {now?.apps.map((app) => <span key={app.id}>{app.name}</span>)}
+              {apps.map((app) => <span key={app.id}>{app.name}</span>)}
             </span>
           </div>
           <ol className={styles.list}>
           {events.map((event) => (
-            <Row key={event.id} event={event} href={`/w/${token}/events/${event.id}`} />
+            <Row key={event.id} event={event} apps={apps} href={`/w/${token}/events/${event.id}`} />
           ))}
           </ol>
         </div>
@@ -177,7 +186,7 @@ function Nothing({ search, filtered, clear }: { search: string; filtered: boolea
   );
 }
 
-function Row({ event, href }: { event: EventRow; href: string }) {
+function Row({ event, apps, href }: { event: EventRow; apps: Column[]; href: string }) {
   return (
     <li className={styles.row}>
       <time dateTime={event.receivedAt}>{clock(event.receivedAt, true)}</time>
@@ -189,14 +198,7 @@ function Row({ event, href }: { event: EventRow; href: string }) {
         {event.customerName ?? event.customerEmail}
         {event.orderRef && <span className="quiet"> {event.orderRef}</span>}
       </div>
-      <ul className={styles.copies}>
-        {event.deliveries.map((delivery) => (
-          <li key={delivery.appId} data-colour={delivery.colour}>
-            <span className={styles.appName}>{delivery.app}</span>
-            <Mark state={delivery.state} late={delivery.delayed} />
-          </li>
-        ))}
-      </ul>
+      <EventCopies apps={apps} deliveries={event.deliveries} />
     </li>
   );
 }

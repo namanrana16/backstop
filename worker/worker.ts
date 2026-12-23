@@ -17,7 +17,6 @@ export class Worker {
   private stopping = false;
   private readonly turns = new Map<string, Promise<void>>();
   private messages: Promise<void> | null = null;
-  private lastMinute = 0;
   private lastHour = 0;
 
   constructor(
@@ -105,11 +104,6 @@ export class Worker {
 
   private async housekeeping(): Promise<void> {
     const now = Date.now();
-    if (now - this.lastMinute > 60_000) {
-      this.lastMinute = now;
-      await this.pool.query(
-        `update worker_status set practice_bytes = (select coalesce(sum(used_bytes), 0) from workspaces where practice)`);
-    }
     if (now - this.lastHour > 3_600_000) {
       this.lastHour = now;
       await this.pool.query(`delete from workspaces where practice and last_seen_at < now() - interval '7 days'`);

@@ -8,7 +8,7 @@ const clock = (iso: string) => iso.slice(11, 16);
 
 const app = (changes: Partial<AppView> = {}): AppView => ({
   id: 'orders', name: 'Orders app', colour: 'canary', customersNotice: true, practiceMode: null, heldSince: null, lastStatus: 200,
-  open: 0, sending: 0, needsYou: 0, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
+  open: 0, sending: 0, needsYou: 0, extraFailed: 0, rejectionVersion: '0', rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
 });
 const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,
@@ -64,17 +64,18 @@ group('the sentence', () => {
 
   test('says when an app that was down is back', () => {
     expect(say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 37 })] })).toMatchObject({
-      tone: 'back', text: 'Orders app is back. It was down from 02:00 to 02:20.', detail: '37 events arrived late. Nothing is outstanding.',
+      tone: 'back', text: 'Orders app is back. Deliveries were on hold from 02:00 to 02:20.', detail: '37 events arrived late in the last 24 hours. Nothing is outstanding.',
     });
   });
 
   test('gives a short outage as a length, not as two equal times', () => {
-    expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38) }, acceptedLate: 8 })] }).text).toBe('Orders app is back. It was down for 22 seconds.');
+    expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38) }, acceptedLate: 8 })] }).text).toBe('Orders app is back. Deliveries were on hold for 22 seconds.');
   });
 
   test('does not call events accepted when there was no app to accept them', () => {
     expect(say({ apps: [], events: 3 })).toMatchObject({ text: 'No app is connected yet.', detail: '3 events saved here, but there was nowhere to send them.' });
-    expect(say({ unsent: 3 }).detail).toContain('3 earlier events arrived before any app was connected and went nowhere.');
+    expect(say({ unsent: 3 }).text).toContain('3 events arrived before an app was connected.');
+    expect(say({ unsent: 3, eventsToday: 0 }).tone).toBe('needs_you');
   });
 
   test('invites a first event into an empty store', () => {

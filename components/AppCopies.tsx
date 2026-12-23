@@ -13,7 +13,7 @@ import { useStore } from './Shell';
  * One coloured copy per app, with its state and the one thing you can do about it.
  * `handled` is an app whose button is already at the top of the page.
  */
-export function AppCopies({ apps, at, handled }: { apps: AppView[]; at: string; handled?: string }) {
+export function AppCopies({ apps, at, paused, handled }: { apps: AppView[]; at: string; paused: boolean; handled?: string }) {
   return (
     <section aria-labelledby="apps">
       <h2 id="apps" className="visuallyHidden">
@@ -21,14 +21,16 @@ export function AppCopies({ apps, at, handled }: { apps: AppView[]; at: string; 
       </h2>
       <ul className={styles.copies}>
         {apps.map((app) => (
-          <Copy key={app.id} app={app} at={at} canTry={app.id !== handled} />
+          <Copy key={app.id} app={app} at={at} paused={paused} canTry={app.id !== handled} />
         ))}
       </ul>
     </section>
   );
 }
 
-function Copy({ app, at, canTry }: { app: AppView; at: string; canTry: boolean }) {
+type Lane = { app: AppView; at: string; paused: boolean };
+
+function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
   const { api, token, refresh } = useStore();
   const act = useAction(async (action: string) => {
     await request(`${api}/apps/${app.id}/${action}`, { method: 'POST' });
@@ -38,7 +40,15 @@ function Copy({ app, at, canTry }: { app: AppView; at: string; canTry: boolean }
     <li className={styles.copy} data-colour={app.colour}>
       <h3>{app.name}</h3>
       <div className={styles.state}>
-        <State app={app} at={at} />
+        <State app={app} at={at} paused={paused} />
+        {app.needsYou > 0 && <Mark state="needs_you">Turned down {count(app.needsYou, 'event')}</Mark>}
+        {app.extraFailed > 0 && (
+          <p className="small">
+            <Link href={`/w/${token}/events?app=${app.id}&state=extra_failed`}>
+              Turned down {count(app.extraFailed, 'extra copy', 'extra copies')}
+            </Link> after accepting the original{app.extraFailed === 1 ? '' : 's'}.
+          </p>
+        )}
         {act.error && <p role="alert">{act.error}</p>}
       </div>
       <div className={styles.actions}>
@@ -48,7 +58,7 @@ function Copy({ app, at, canTry }: { app: AppView; at: string; canTry: boolean }
           </Link>
         )}
         {app.open > 0 && canTry && (
-          <Button busy={act.busy || app.sending > 0} onClick={() => act.run('try-now')}>
+          <Button disabled={paused || app.rateLimited} busy={act.busy || app.sending > 0} onClick={() => act.run('try-now')}>
             Try now
           </Button>
         )}
@@ -57,31 +67,26 @@ function Copy({ app, at, canTry }: { app: AppView; at: string; canTry: boolean }
   );
 }
 
-function State({ app, at }: { app: AppView; at: string }) {
+function State({ app, at, paused }: Lane) {
+  const next = paused ? 'Queued until the worker returns.' : nextTryText(app, at);
   if (app.heldSince) {
     return (
       <>
         <Mark state="held">On hold, {count(app.open, 'event')} safe here</Mark>
         <p className="small">
-          Last answer: {statusText(app.lastStatus)}. {nextTryText(app, at)}
+          Last answer: {statusText(app.lastStatus)}. {next}
         </p>
-        <TurnedDown app={app} />
       </>
     );
   }
   if (app.open > 0) {
     return (
       <>
-        <Mark state="waiting">{count(app.open, 'event')} on the way</Mark>
-        <p className="small">{nextTryText(app, at)}</p>
-        <TurnedDown app={app} />
+        <Mark state="waiting">{count(app.open, 'event')} {paused ? 'safe here' : 'on the way'}</Mark>
+        <p className="small">{next}</p>
       </>
     );
   }
-  if (app.needsYou > 0) return <TurnedDown app={app} />;
+  if (app.needsYou > 0 || app.extraFailed > 0) return null;
   return app.lastStatus === null ? <p>Ready. Nothing sent to it yet.</p> : <Mark state="accepted">Has everything</Mark>;
-}
-
-function TurnedDown({ app }: { app: AppView }) {
-  return app.needsYou > 0 ? <Mark state="needs_you">Turned down {count(app.needsYou, 'event')}</Mark> : null;
 }

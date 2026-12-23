@@ -6,7 +6,7 @@ import type { SampleKind } from '@/lib/practice/payloads';
 import type { PracticeMode, SourceKind } from '@/lib/types';
 import type { AppView } from '@/lib/view';
 import { Button } from './Button';
-import { clock, request, useAction } from './live';
+import { clock, request, retryOptions, useAction } from './live';
 import styles from './Panel.module.css';
 import { useStore } from './Shell';
 
@@ -55,7 +55,7 @@ interface Burst {
 }
 
 function Practice() {
-  const { api, now, refresh } = useStore();
+  const { api, now, refresh, modes } = useStore();
   const [report, setReport] = useState('');
   // How many events there were when the burst began, so its progress is counted and not guessed.
   const [before, setBefore] = useState(0);
@@ -83,7 +83,7 @@ function Practice() {
     await post('reset');
     setReport('Emptied. The addresses are the same.');
   });
-  const busy = outage.busy || burst.busy || one.busy || reset.busy;
+  const busy = modes.saving || outage.busy || burst.busy || one.busy || reset.busy;
   const error = outage.error ?? burst.error ?? one.error ?? reset.error;
 
   return (
@@ -113,7 +113,7 @@ function Practice() {
         {error && <p className="small" role="alert">{error}</p>}
       </section>
 
-      {now?.apps.map((app) => <Switch key={app.id} app={app} onChange={() => setReport('')} />)}
+      {now?.apps.map((app) => <Switch key={app.id} app={app} onChange={() => setReport('')} disabled={reset.busy} />)}
 
       <section>
         <h3>Messages Riya would get</h3>
@@ -151,24 +151,13 @@ const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'refusing', label: 'Refusing (401)', next: 'Now send something. You’ll be told in about 10 seconds.' },
 ];
 
-function Switch({ app, onChange }: { app: AppView; onChange: () => void }) {
-  const { api, refresh } = useStore();
-  // Shown at once, while the server hears about it.
-  const [chosen, setChosen] = useState<PracticeMode | null>(null);
-  const change = useAction(async (mode: PracticeMode) => {
-    onChange();
-    setChosen(mode);
-    try {
-      await request(`${api}/practice/apps/${app.id}`, { method: 'PATCH', body: { mode } });
-      await refresh();
-    } finally {
-      setChosen(null);
-    }
-  });
+function Switch({ app, onChange, disabled }: { app: AppView; onChange: () => void; disabled: boolean }) {
+  const { modes } = useStore();
   if (!app.practiceMode) return null;
+  const { choice: chosen, error } = modes.apps[app.id] ?? {};
   const mode = chosen ?? app.practiceMode;
   return (
-    <fieldset className={styles.switch} data-colour={app.colour}>
+    <fieldset className={styles.switch} data-colour={app.colour} disabled={disabled}>
       <legend>{app.name} is</legend>
       {MODES.map((option) => (
         <label key={option.mode}>
@@ -176,13 +165,16 @@ function Switch({ app, onChange }: { app: AppView; onChange: () => void }) {
             type="radio"
             name={`mode-${app.id}`}
             checked={mode === option.mode}
-            onChange={() => change.run(option.mode)}
+            onChange={() => {
+              onChange();
+              void modes.choose(app.id, option.mode);
+            }}
           />
           {option.label}
         </label>
       ))}
-      <p className="small" role="status">{MODES.find((option) => option.mode === mode)?.next}</p>
-      {change.error && <p className="small" role="alert">{change.error}</p>}
+      <p className="small" role="status">{chosen ? 'Saving…' : MODES.find((option) => option.mode === mode)?.next}</p>
+      {error && <p className="small" role="alert">{error}</p>}
     </fieldset>
   );
 }
@@ -194,9 +186,17 @@ interface Setup {
 
 function Connect() {
   const { api } = useStore();
-  const { data, error } = useSWR<Setup, Error>(`${api}/setup`, (path: string) => request<Setup>(path));
+  const { data, error } = useSWR<Setup, Error>(`${api}/setup`, (path: string) => request<Setup>(path), retryOptions);
   if (error) return <p role="alert">{error.message}</p>;
   if (!data) return <p aria-busy="true">Fetching your addresses.</p>;
+  if (!data.apps.length) {
+    return (
+      <section>
+        <h3>Add an app first</h3>
+        <p>Use the operator command in the README to add an app. Then reopen Connect to get your receiving addresses.</p>
+      </section>
+    );
+  }
   const custom = data.sources.find((source) => source.kind === 'custom');
   return (
     <>

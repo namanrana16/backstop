@@ -49,8 +49,23 @@ const secondsBetween = (from: string, to: string) => (Date.parse(to) - Date.pars
 const others = (n: number) => (n > 0 ? `, and so ${n === 1 ? 'is 1 other app' : `are ${n} other apps`}` : '');
 const them = (n: number) => (n === 1 ? 'It' : 'They');
 
+export function workerPaused(view: Pick<NowView, 'at' | 'workerSeenAt'>) {
+  return !view.workerSeenAt || secondsBetween(view.workerSeenAt, view.at) > WORKER_MISSING_SECONDS;
+}
+
 /** The first line that is true, in the order of the table in section 4. */
 export function describe(view: NowView, clock: (iso: string) => string): Sentence {
+  const lead = mainStatus(view, clock);
+  if (!view.unsent || !view.apps.length) return lead;
+  const text = `${count(view.unsent, 'event')} arrived before an app was connected.`;
+  const detail = 'Ask the operator to choose an app and run backfill to send the saved events.';
+  if (lead.tone === 'paused' || lead.tone === 'needs_you') {
+    return { ...lead, detail: `${lead.detail} ${text} ${detail}` };
+  }
+  return { tone: 'needs_you', text, detail };
+}
+
+function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   const { apps, at } = view;
   if (!apps.length) {
     return {
@@ -59,7 +74,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       detail: view.events ? `${count(view.events, 'event')} saved here, but there was nowhere to send ${view.events === 1 ? 'it' : 'them'}.` : 'Add one with the operator command in the README.',
     };
   }
-  if (!view.workerSeenAt || secondsBetween(view.workerSeenAt, at) > WORKER_MISSING_SECONDS) {
+  if (workerPaused(view)) {
     return {
       tone: 'paused',
       text: 'Deliveries are paused on our side.',
@@ -148,6 +163,14 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     };
   }
 
+  const extra = apps.find((app) => app.extraFailed);
+  if (extra) {
+    return {
+      tone: 'needs_you',
+      text: `${extra.name} turned down ${count(extra.extraFailed, 'extra copy', 'extra copies')}.`,
+      detail: 'The original deliveries were accepted. Review the attempts before sending another copy.',
+    };
+  }
   const back = apps.filter((app) => app.lastHold).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
     const { from, to } = back.lastHold;
@@ -155,8 +178,8 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     const when = seconds < 120 ? `for ${duration(seconds)}` : `from ${clock(from)} to ${clock(to)}`;
     return {
       tone: 'back',
-      text: `${back.name} is back. It was down ${when}.`,
-      detail: `${count(back.acceptedLate, 'event')} arrived late. Nothing is outstanding.`,
+      text: `${back.name} is back. Deliveries were on hold ${when}.`,
+      detail: `${count(back.acceptedLate, 'event')} arrived late in the last 24 hours. Nothing is outstanding.`,
     };
   }
 
@@ -167,7 +190,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     tone: 'calm',
     text: 'All quiet.',
     detail: view.eventsToday
-      ? `${count(view.eventsToday, 'event')} in the last 24 hours, all accepted.${view.unsent ? ` ${count(view.unsent, 'earlier event')} arrived before any app was connected and went nowhere.` : ''}`
+      ? `${count(view.eventsToday, 'event')} in the last 24 hours, all accepted.`
       : 'No events in the last 24 hours. Everything before that was accepted.',
   };
 }
@@ -192,7 +215,7 @@ export function alertMessage(message: { kind: AlertKind; closing: boolean; about
     case 'turned_down':
       return closing
         ? `Nothing that ${about} turned down is left.`
-        : `${about} turned down ${count(n, 'event')} with ${status}. Fix the cause, then send ${them} again.`;
+        : `${about} turned down ${count(n, 'event')}${status ? ` with ${status}` : ''}. Fix the cause, then send ${them} again.`;
     case 'overdue':
       return closing
         ? `Nothing is overdue for ${about} any more.`

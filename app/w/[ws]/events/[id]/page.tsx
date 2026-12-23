@@ -2,16 +2,18 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/components/Button';
-import { clock, request, useAction, useLive } from '@/components/live';
+import { clock, request, requestText, retryOptions, useAction, useLive } from '@/components/live';
 import { Mark, Stamp } from '@/components/Mark';
 import { useStore } from '@/components/Shell';
-import { count, nextTryText, statusText } from '@/lib/sentence';
+import { count, nextTryText, statusText, workerPaused } from '@/lib/sentence';
 import type { AttemptView, DeliveryView, EventView } from '@/lib/view';
 import { bytes, milliseconds, SOURCE_NAMES, typeName } from '@/lib/words';
+import { ExtraCopy } from '../EventCopies';
 import styles from './event.module.css';
+import { PayloadPreview } from './PayloadPreview';
 
 export default function EventPage() {
   const { id } = useParams<{ id: string }>();
@@ -37,6 +39,7 @@ export default function EventPage() {
   return (
     <div className={styles.page}>
       {back}
+      {error && <p role="alert">{error.message}</p>}
       <header>
         <h1>{title}</h1>
         <p className={styles.facts}>
@@ -55,7 +58,7 @@ export default function EventPage() {
       {event.deliveries.length === 0 && <p>This event was not sent to any app: there were none when it arrived.</p>}
       <div className={styles.copies}>
         {event.deliveries.map((delivery) => (
-          <Copy key={delivery.id} delivery={delivery} at={event.at} refresh={refresh} />
+          <Copy key={delivery.id} eventId={event.id} delivery={delivery} at={event.at} refresh={refresh} />
         ))}
       </div>
       <Payload event={event} />
@@ -74,46 +77,53 @@ export default function EventPage() {
   );
 }
 
-function Copy({ delivery, at, refresh }: { delivery: DeliveryView; at: string; refresh: () => Promise<unknown> }) {
-  const { api } = useStore();
-  const [asking, setAsking] = useState(false);
-  const send = useAction(async () => {
-    setAsking(false);
-    await request(`${api}/deliveries/${delivery.id}/send-again`, { method: 'POST', body: { lastTriedAt: delivery.lastTriedAt } });
+function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: DeliveryView; at: string; refresh: () => Promise<unknown> }) {
+  const { api, now } = useStore();
+  const paused = now && workerPaused(now);
+  const resendDisabled = !now || paused;
+  const [askingFor, setAskingFor] = useState<string | null>(null);
+  const asking = askingFor !== null && askingFor === delivery.lastTriedAt;
+  const send = useAction(async (confirmed: boolean) => {
+    setAskingFor(null);
+    const body = { lastTriedAt: delivery.lastTriedAt, ...(confirmed && { confirmDuplicate: true }) };
+    const { sent } = await request<{ sent: number }>(`${api}/deliveries/${delivery.id}/send-again`, { method: 'POST', body });
     await refresh();
+    if (!sent) throw new Error('This delivery changed. Check the latest try before sending again.');
   });
-  const accepted = delivery.state === 'accepted';
+  const canResend = delivery.state === 'accepted' || delivery.state === 'needs_you';
   return (
     <section className={styles.copy} data-colour={delivery.colour} aria-label={delivery.app}>
       <div className={styles.copyHead}>
         <h2>{delivery.app}</h2>
-        {accepted && delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state} />}
+        {delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state} />}
       </div>
+      {delivery.acceptedAt && <ExtraCopy state={delivery.state} />}
       {delivery.state === 'waiting' && (
         <p>
-          {delivery.held
+          {paused ? 'Queued until the worker returns.' : delivery.held
             ? `${delivery.app} is on hold, so this waits its turn. ${nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: 'held' }, at)}`
             : nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: null }, at)}
         </p>
       )}
-      <Timeline attempts={delivery.attempts} total={delivery.tries} />
-      {delivery.state === 'needs_you' && (
-        <Button primary busy={send.busy} onClick={send.run}>
-          Send it again
+      <Timeline eventId={eventId} delivery={delivery} />
+      {canResend && paused && <p>Sending again is paused until the worker returns.</p>}
+      {delivery.state === 'needs_you' && !delivery.acceptedAt && (
+        <Button primary disabled={resendDisabled} busy={send.busy} onClick={() => send.run(false)}>
+          {send.busy ? 'Queuing' : 'Send it again'}
         </Button>
       )}
-      {accepted && !asking && (
-        <Button busy={send.busy} onClick={() => setAsking(true)}>
-          Send again
+      {canResend && delivery.acceptedAt && !asking && (
+        <Button disabled={resendDisabled} busy={send.busy} onClick={() => setAskingFor(delivery.lastTriedAt)}>
+          {send.busy ? 'Queuing' : 'Send again'}
         </Button>
       )}
-      {accepted && asking && (
+      {canResend && delivery.acceptedAt && asking && (
         <div className={styles.ask} role="group" aria-label="Send again?">
           <p>{delivery.app} already accepted this. It may act on it twice.</p>
-          <Button primary autoFocus onClick={send.run}>
+          <Button primary disabled={resendDisabled} busy={send.busy} onClick={() => send.run(true)}>
             Send it anyway
           </Button>
-          <Button onClick={() => setAsking(false)}>Leave it</Button>
+          <Button autoFocus onClick={() => setAskingFor(null)}>Leave it</Button>
         </div>
       )}
       {send.error && <p role="alert">{send.error}</p>}
@@ -123,24 +133,42 @@ function Copy({ delivery, at, refresh }: { delivery: DeliveryView; at: string; r
 
 const SHOWN = 5;
 
-/** `total` can be more than we fetched: an app that is down for a day is tried over a thousand times. */
-function Timeline({ attempts, total }: { attempts: AttemptView[]; total: number }) {
-  const [all, setAll] = useState(false);
-  const hidden = all ? 0 : Math.max(0, attempts.length - SHOWN);
+/** Older pages stay anchored to a try number even as live attempts arrive. */
+function Timeline({ eventId, delivery }: { eventId: string; delivery: DeliveryView }) {
+  const { api } = useStore();
+  const { attempts, tries: total } = delivery;
+  const [expanded, setExpanded] = useState(false);
+  const [before, setBefore] = useState<number | null>(null);
+  const path = `${api}/events/${eventId}/attempts?delivery=${delivery.id}&before=${before}`;
+  const { data, error, isLoading } = useSWR<AttemptView[], Error>(
+    before === null ? null : path, (key: string) => request<AttemptView[]>(key), retryOptions,
+  );
   if (!attempts.length) return <p>Not tried yet.</p>;
+  const page = before === null ? attempts : data;
+  const first = page?.[0]?.number;
+  const last = page?.at(-1)?.number;
+  const hidden = expanded ? 0 : Math.max(0, attempts.length - SHOWN);
+  const newer = last && last + attempts.length < total ? last + attempts.length + 1 : null;
   return (
     <ol className={styles.timeline}>
-      {all && total > attempts.length && (
-        <li className={styles.hidden}>Tried {total.toLocaleString('en')} times. These are the last {attempts.length}.</li>
-      )}
       {hidden > 0 && (
         <li className={styles.hidden}>
-          <button className={styles.showAll} onClick={() => setAll(true)}>
-            Show {count(total - SHOWN, 'earlier try', 'earlier tries')}
+          <button className={styles.showAll} onClick={() => setExpanded(true)}>
+            Show {count(hidden, 'earlier try', 'earlier tries')} {total > attempts.length && `(${total} total)`}
           </button>
         </li>
       )}
-      {attempts.slice(hidden).map((attempt) => (
+      {expanded && total > attempts.length && (
+        <li className={styles.hidden}>
+          {isLoading && <p role="status">Fetching tries.</p>}
+          {error && <p role="alert">{error.message}</p>}
+          {first && last && <p role="status">Showing {first === last ? `try ${first}` : `tries ${first}–${last}`} of {total}.</p>}
+          {first && first > 1 && <button className={styles.showAll} onClick={() => setBefore(first)}>Show earlier tries</button>}
+          {before !== null && newer && <button className={styles.showAll} onClick={() => setBefore(newer)}>Show newer tries</button>}
+          {before !== null && <button className={styles.showAll} onClick={() => setBefore(null)}>Show latest tries</button>}
+        </li>
+      )}
+      {page?.slice(hidden).map((attempt) => (
         <li key={attempt.number}>
           <time dateTime={attempt.startedAt}>{clock(attempt.startedAt, true)}</time>
           <div>
@@ -173,16 +201,17 @@ function how({ kind, durationMs, result }: AttemptView): string {
   return `${KINDS[kind]}${durationMs === null ? '' : `, ${milliseconds(durationMs)}`}${meaning}`;
 }
 
-const PRETTY_LIMIT = 300_000;
-
 function Payload({ event }: { event: EventView }) {
   const { api } = useStore();
   const [open, setOpen] = useState(false);
   const [wrap, setWrap] = useState(true);
   const [copied, setCopied] = useState(false);
   // Up to 4 MB, and it never changes: fetched once, and only if someone looks.
-  const { data: body, error } = useSWR<string, Error>(open ? `${api}/events/${event.id}/body` : null, fetchText, { revalidateOnFocus: false, revalidateIfStale: false });
-  const shown = useMemo(() => (body === undefined ? '' : pretty(body)), [body]);
+  const { data: body, error } = useSWR<string, Error>(open ? `${api}/events/${event.id}/body` : null, requestText, {
+    ...retryOptions,
+    revalidateOnFocus: false,
+    revalidateIfStale: false,
+  });
   const copy = useAction(async () => {
     await navigator.clipboard.writeText(body ?? '').catch(() => {
       throw new Error("Your browser didn't allow copying.");
@@ -206,26 +235,9 @@ function Payload({ event }: { event: EventView }) {
             </label>
             {copy.error && <p role="alert">{copy.error}</p>}
           </div>
-          <pre className={wrap ? styles.wrapped : undefined} tabIndex={0} aria-label="Payload">
-            {shown.slice(0, PRETTY_LIMIT)}
-          </pre>
-          {shown.length > PRETTY_LIMIT && <p>That is the start. &ldquo;Copy the original&rdquo; gives you all of it.</p>}
+          <PayloadPreview body={body} wrap={wrap} />
         </>
       )}
     </details>
   );
-}
-
-async function fetchText(path: string): Promise<string> {
-  const response = await fetch(path);
-  if (!response.ok) throw new Error("We couldn't fetch this. Close it and open it again.");
-  return response.text();
-}
-
-function pretty(body: string): string {
-  try {
-    return JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    return body || 'The body was empty.';
-  }
 }

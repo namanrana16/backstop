@@ -6,7 +6,7 @@ import { FollowUpList } from '@/components/FollowUpList';
 import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
 import { useStore } from '@/components/Shell';
-import { alertMessage, count, describe, type Sentence } from '@/lib/sentence';
+import { alertMessage, count, describe, workerPaused, type Sentence } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
 
@@ -25,7 +25,7 @@ export default function NowPage() {
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
       {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
-      <AppCopies apps={now.apps} at={now.at} handled={leadAsks} />
+      <AppCopies apps={now.apps} at={now.at} handled={leadAsks} paused={sentence.tone === 'paused'} />
       {now.events > 0 && <FollowUpList followUp={now.followUp} apps={now.apps} />}
     </div>
   );
@@ -63,7 +63,7 @@ function LeadAction({ now, sentence }: { now: NowView; sentence: Sentence }) {
         <Button onClick={openPanel}>See everything you can try</Button>
       </>
     );
-  } else if (sentence.tone === 'empty') {
+  } else if (sentence.tone === 'empty' && now.apps.length > 0) {
     buttons = <Button onClick={openPanel}>See your receiving addresses</Button>;
   } else if (app && sentence.tone === 'needs_you') {
     const kind = now.alerts.find((alert) => alert.id === sentence.alertId)?.kind ?? 'turned_down';
@@ -83,16 +83,18 @@ type Reported = ReturnType<typeof useReported>;
 
 /** The button that fits an alert: send again what was turned down, or stop waiting for the next try. */
 function AppAction({ kind, app, act, primary }: { kind: AlertView['kind']; app: AppView; act: Reported; primary?: boolean }) {
+  const { now } = useStore();
+  if (!now || workerPaused(now)) return null;
   if (kind === 'turned_down' && app.needsYou > 0) {
     return (
-      <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`)}>
+      <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`, { version: app.rejectionVersion })}>
         {app.needsYou === 1 ? 'Send it again' : `Send all ${app.needsYou} again`}
       </Button>
     );
   }
   if ((kind === 'refusing' || kind === 'overdue') && app.open > 0) {
     return (
-      <Button primary={primary} busy={act.busy || app.sending > 0} onClick={() => act.run(`/apps/${app.id}/try-now`)}>
+      <Button primary={primary} disabled={app.rateLimited} busy={act.busy || app.sending > 0} onClick={() => act.run(`/apps/${app.id}/try-now`)}>
         Try now
       </Button>
     );
@@ -111,7 +113,7 @@ function useReported() {
   }, [report]);
   const action = useAction(async (path: string, body?: unknown) => {
     const { sent } = await request<{ sent?: number }>(`${api}${path}`, { method: 'POST', body });
-    if (path.endsWith('send-all-again')) setReport(`${count(sent ?? 0, 'event')} back in line.`);
+    if (path.endsWith('send-all-again')) setReport(sent ? `${count(sent, 'event')} back in line.` : 'The list changed. Review the latest events before trying again.');
     await refresh();
   });
   return { ...action, report };
@@ -119,6 +121,8 @@ function useReported() {
 
 const MESSAGE: Record<AlertView['message'], string> = {
   sent: 'We sent a message about this.',
+  cooldown: 'A similar alert was sent within the last hour. Another message is on hold.',
+  stopped: 'Message delivery failed for an hour. Check the alert address.',
   sending: 'Sending a message about this.',
   failing: "We couldn't send a message about this. Trying again.",
   no_address: 'No message address is set, so this is only shown here.',

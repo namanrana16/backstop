@@ -1,6 +1,15 @@
 # Backstop: design specification
 
-Status: approved by Naman on 23 December 2026 and built. Where building it showed a better way, this document was changed with the code.
+Status: built on 23 December 2026. The following corrections from [functional QA](reviews/06-functional-qa.md) take precedence over the original examples.
+
+### Recovery rules, December 24
+
+- A rejection stays unresolved across retries until the app accepts it. A rejected manual copy after an earlier acceptance is shown separately. It never puts that customer back on the outstanding list. All further resends of an accepted copy require confirmation.
+- Send all uses a snapshot of the rejected deliveries and their attempts. Stale submissions cannot retry new failures. An explicit resend starts a new generation. A late success only settles its own generation.
+- Use a current rejection's status and response together. Show when messages are suppressed or exhausted. During recovery, distinguish retries in progress from new requests for intervention. Count late arrivals over 24 hours and report hold duration separately.
+- Keep the longest active rate-limit deadline even for manual retries. A paused worker means queued, with no immediate retry actions. Retry transient page errors automatically.
+- Unrouted events stay visible until an operator explicitly backfills them. The operator can change a URL or rotate a source secret without losing the existing identity. Reserve practice capacity atomically on insertion and return it on reset or deletion.
+- Match historical columns by app ID, display raw payload text faithfully, and allow paging back through every attempt. The last chosen Practice mode wins even during rapid keyboard changes.
 Requirement IDs (P1, T2, ...) refer to [REQUIREMENTS.md](../REQUIREMENTS.md). The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
 
 Part 1 says what we are building and how it must behave. Part 2 says how.

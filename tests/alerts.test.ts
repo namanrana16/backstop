@@ -60,7 +60,17 @@ describe('turned down', () => {
     await sweepAlerts(pool);
     expect(await openAlerts('turned_down')).toHaveLength(1);
 
-    await sendAllAgain(pool, store.workspaceId, store.orders);
+    await sendAllAgain(pool, store.workspaceId, store.orders, '2');
+    await sweepAlerts(pool);
+    expect(await openAlerts('turned_down')).toHaveLength(1);
+    const resend = await claimOne(pool, store.orders);
+    await sweepAlerts(pool);
+    expect(await openAlerts('turned_down')).toHaveLength(1);
+    await answer(pool, [resend], 422);
+    await sweepAlerts(pool);
+    expect(await openAlerts('turned_down')).toHaveLength(1);
+    await sendAllAgain(pool, store.workspaceId, store.orders, '3');
+    await drain(pool, store.orders, 200);
     await sweepAlerts(pool);
     expect(await openAlerts('turned_down')).toEqual([]);
     expect(await alertsOf(pool, 'turned_down')).toHaveLength(1);
@@ -103,7 +113,7 @@ describe('overdue', () => {
     await sendEvent(pool, store);
     await drain(pool, store.orders, 422);
     await elapse(pool, 2 * HOUR);
-    await sendAllAgain(pool, store.workspaceId, store.orders);
+    await sendAllAgain(pool, store.workspaceId, store.orders, '1');
     await sweepAlerts(pool);
     expect(await overdue(store.orders)).toEqual([]);
   });

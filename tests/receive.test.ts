@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { openPool } from '@/lib/db';
-import { claim, finish } from '@/lib/engine/lane';
+import { claim, emptyStore, finish } from '@/lib/engine/lane';
 import { receive } from '@/lib/engine/receive';
 import type { SourceKind } from '@/lib/types';
 import {
@@ -28,6 +28,7 @@ async function expectNothingStored(store: Store) {
   expect(await count(pool, 'deliveries')).toBe(0);
   const { rows } = await pool.query('select used_events, used_bytes::int from workspaces where id = $1', [store.workspaceId]);
   expect(rows[0]).toEqual({ used_events: 0, used_bytes: 0 });
+  expect((await pool.query('select practice_bytes from worker_status')).rows).toEqual([]);
   expect((await sourceRow(store, 'custom')).last_good_at).toBeNull();
 }
 
@@ -320,10 +321,71 @@ describe('type and customer', () => {
 
 describe('limits', () => {
   const custom = (store: Store) => post(store, 'custom', json({}));
+  const usage = async () => (await pool.query('select practice_bytes::int, seen_at from worker_status')).rows[0];
+
+  test('100 simultaneous saves can reserve their slots without lock inversions', async () => {
+    const store = await createStore(pool);
+    const events = await Promise.all(Array.from({ length: 100 }, () => custom(store)));
+    expect(events.filter(event => event.status !== 200)).toEqual([]);
+    expect(await count(pool, 'events')).toBe(100);
+    expect(await count(pool, 'deliveries')).toBe(200);
+  });
+
+  test('only one of eight simultaneous new events can take the last slot', async () => {
+    const store = await createStore(pool);
+    await pool.query('update workspaces set used_events = 4999');
+    const results = await Promise.all(Array.from({ length: 8 }, () => custom(store)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, ...Array(7).fill(429)]);
+    expect((await pool.query('select used_events, used_bytes::int from workspaces')).rows[0])
+      .toEqual({ used_events: 5000, used_bytes: 2 });
+    expect(await count(pool, 'events')).toBe(1);
+    expect(await count(pool, 'deliveries')).toBe(2);
+    expect(await usage()).toEqual({ practice_bytes: 2, seen_at: null });
+  });
+
+  test('the new body must fit, and a repeat still gets 200 at both limits', async () => {
+    const store = await createStore(pool);
+    await pool.query('update workspaces set used_events = 4999, used_bytes = 104857598');
+    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), 314572798)');
+    const headers = new Headers({ 'idempotency-key': 'last' });
+    expect((await post(store, 'custom', json({ n: 1 }), headers)).status).toBe(429);
+    const first = await post(store, 'custom', json({}), headers);
+    expect(first).toMatchObject({ status: 200, body: { repeat: false } });
+    expect(await post(store, 'custom', json({ n: 2 }), headers))
+      .toEqual({ status: 200, body: { id: first.body.id, repeat: true } });
+    expect((await eventRows()).map((e) => e.repeat_count)).toEqual([1]);
+    expect((await usage()).practice_bytes).toBe(314572800);
+  });
+
+  test('two stores cannot both spend the last bytes, even without a worker', async () => {
+    const stores = [await createStore(pool), await createStore(pool)];
+    await pool.query('insert into worker_status (practice_bytes) values (314572797)');
+    const results = await Promise.all(stores.map(custom));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
+    const rejected = stores[results.findIndex((r) => r.status === 429)]!;
+    expect((await sourceRow(rejected, 'custom')).last_good_at).toBeNull();
+    expect((await pool.query('select used_events, used_bytes::int from workspaces where id = $1', [rejected.workspaceId])).rows[0])
+      .toEqual({ used_events: 0, used_bytes: 0 });
+    expect((await usage()).practice_bytes).toBe(314572799);
+    expect(await count(pool, 'events')).toBe(1);
+    expect(await count(pool, 'deliveries')).toBe(2);
+  });
+
+  test('reset and expiry return only the space held by that store', async () => {
+    const a = await createStore(pool);
+    const b = await createStore(pool);
+    await custom(a);
+    await custom(b);
+    expect((await usage()).practice_bytes).toBe(4);
+    await emptyStore(pool, a.workspaceId);
+    expect((await usage()).practice_bytes).toBe(2);
+    await pool.query('delete from workspaces where id = $1', [b.workspaceId]);
+    expect((await usage()).practice_bytes).toBe(0);
+  });
 
   test.each([
     ['used_events', 4999, 200], ['used_events', 5000, 429],
-    ['used_bytes', 99_000_000, 200], ['used_bytes', 104_857_600, 429],
+    ['used_bytes', 99_000_000, 200], ['used_bytes', 104_857_599, 429], ['used_bytes', 104_857_600, 429],
   ])('a practice workspace with %s at %i answers %i', async (column, used, status) => {
     const store = await createStore(pool);
     await pool.query(`update workspaces set ${column} = $1`, [used]);
@@ -342,5 +404,6 @@ describe('limits', () => {
     await pool.query('update workspaces set practice = false, used_events = 9000, used_bytes = 200000000');
     await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), 450000000)');
     expect((await custom(store)).status).toBe(200);
+    expect((await usage()).practice_bytes).toBe(450000000);
   });
 });

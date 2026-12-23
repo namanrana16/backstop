@@ -9,7 +9,7 @@ export const GET = route(async ({ request, workspace }) => {
     database().query(`select name, signing_secret as secret from apps where workspace_id = $1 order by created_at, id`, [workspace.id]),
   ]);
   return {
-    sources: sources.rows.map(({ kind, name, token, secret }) => ({ kind, name, secret, address: `${publicUrl(request)}/in/${token}` })),
+    sources: !apps.rows.length ? [] : sources.rows.map(({ kind, name, token, secret }) => ({ kind, name, secret, address: `${publicUrl(request)}/in/${token}` })),
     apps: apps.rows,
   };
 });

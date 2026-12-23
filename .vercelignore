@@ -1,0 +1,11 @@
+.env*
+ai/
+docs/
+scripts/
+tests/
+migrations/
+worker/
+*.bundle
+*.md
+Dockerfile
+vitest.config.ts

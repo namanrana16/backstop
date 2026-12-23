@@ -11,12 +11,12 @@ export const LATE_SECONDS = 60;
  */
 const LATE = `
   select lower(e.customer_email) as email, e.customer_name as name, e.order_ref, e.received_at,
-         d.state, d.last_status, d.accepted_at, a.name as app
+         case when d.accepted_at is not null then 'accepted' else d.state end as state,
+         d.last_status, d.accepted_at, a.name as app
   from deliveries d join apps a on a.id = d.app_id join events e on e.id = d.event_id
   where a.workspace_id = $1 and a.customers_notice and (
-    d.state = 'needs_you'
-    or (d.state in ('waiting', 'sending') and (d.delayed or d.queued_at < now() - make_interval(secs => $2)))
-    or (d.state = 'accepted' and d.accepted_at > now() - interval '24 hours'
+    (d.accepted_at is null and (d.state = 'needs_you' or d.delayed or d.queued_at < now() - make_interval(secs => $2)))
+    or (d.accepted_at > now() - interval '24 hours'
         and (d.delayed or d.accepted_at - d.created_at > make_interval(secs => $2))))`;
 
 interface Row {

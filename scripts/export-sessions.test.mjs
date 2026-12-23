@@ -136,7 +136,8 @@ test('end to end: dry run, export, include, check, missing folder', () => {
   for (const file of [join(main, 's1.jsonl'), join(main, 's1', 'subagents', 'a.jsonl'), join(projects, sibling, 'o.jsonl')]) {
     writeFileSync(file, line);
   }
-  const sessions = join(root, 'repo', 'ai', 'sessions');
+  const repo = join(root, 'repo');
+  const sessions = join(repo, 'ai', 'sessions');
   const out = join(sessions, 'claude-code');
   const args = ['--home', home, '--project', project, '--out', sessions];
   const run = (...extra) => execFileSync(process.execPath, [SCRIPT, ...args, ...extra], { encoding: 'utf8' });
@@ -149,10 +150,10 @@ test('end to end: dry run, export, include, check, missing folder', () => {
   assert.match(readFileSync(join(out, 's1', 'subagents', 'a.jsonl'), 'utf8'), /REDACTED:stripe-key/);
   assert.match(run('--include', sibling), /Claude Code sessions copied: 3/);
   assert.ok(existsSync(join(out, sibling, 'o.jsonl')));
-  assert.match(run('--check'), /0 unredacted/);
+  const check = execFileSync(process.execPath, [SCRIPT, '--project', repo, '--check'], { encoding: 'utf8' });
+  assert.match(check, /Checked 3 file\(s\): 0 unredacted/);
 
   // --check also scans hand-exported transcripts anywhere under <project>/ai.
-  const repo = join(root, 'repo');
   writeFileSync(join(repo, 'ai', 'pasted.md'), `notes\n${SECRETS.aws}\n`);
   const failed = spawnSync(process.execPath, [SCRIPT, '--project', repo, '--check'], { encoding: 'utf8' });
   assert.equal(failed.status, 1);
@@ -191,7 +192,7 @@ test('matches Codex working folders across path spellings', () => {
 test('end to end: Codex sessions only, without leaking other projects', () => {
   const root = mkdtempSync(join(tmpdir(), 'export-codex-'));
   const home = join(root, 'home');
-  const project = 'D:\\Naman\\shopify-assignment';
+  const project = join(root, 'shopify-assignment');
   const sessions = join(root, 'sessions');
   const day = join(home, '.codex', 'sessions', '2026', '01', '02');
   const archive = join(home, '.codex', 'archived_sessions');
@@ -201,8 +202,8 @@ test('end to end: Codex sessions only, without leaking other projects', () => {
   const body = JSON.stringify({ text: `key ${SECRETS['stripe live']}` });
   const write = (dir, name, first) => writeFileSync(join(dir, name), `${first}\n${body}\n`);
   write(day, 'rollout-mine.jsonl', meta(project));
-  write(archive, 'rollout-old.jsonl', meta('/mnt/d/Naman/shopify-assignment/app'));
-  write(day, 'rollout-private.jsonl', meta('D:\\Naman\\shopify-assignment-old'));
+  write(archive, 'rollout-old.jsonl', meta(join(project, 'app')));
+  write(day, 'rollout-private.jsonl', meta(`${project}-old`));
   write(day, 'rollout-broken.jsonl', '{not json');
   write(day, 'rollout-nocwd.jsonl', JSON.stringify({ type: 'session_meta', payload: {} }));
 

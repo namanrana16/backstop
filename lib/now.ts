@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { followUp } from './followup';
+import { coolingDown, exhausted, rejectionSummary } from './engine/messages';
 import type { AlertView, AppView, NowView } from './view';
 
 export interface Workspace {
@@ -49,10 +50,11 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
 
 async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> {
   const { rows } = await pool.query(
-    `select a.id, a.name, a.colour, a.customers_notice, a.held_at, a.last_status,
+    `select a.id, a.name, a.colour, a.customers_notice, a.held_at, a.last_status, a.rejection_version,
+            coalesce(a.resume_after > now(), false) as rate_limited,
             case when a.practice_mode is null then null when a.practice_until > now() then a.practice_mode else 'working' end as mode,
-            open.count as open, open.sending, open.oldest, settled.needs_you, settled.late,
-            case when a.held_at is not null then a.next_probe_at else greatest(open.next_try, a.resume_after) end as next_try,
+            open.count as open, open.sending, open.oldest, settled.needs_you, settled.extra_failed, settled.late,
+            greatest(case when a.held_at is not null then a.next_probe_at else open.next_try end, a.resume_after) as next_try,
             hold.opened_at as hold_from, hold.closed_at as hold_to
      from apps a
      cross join lateral (
@@ -60,8 +62,9 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
               min(queued_at) as oldest, min(next_try_at) filter (where state = 'waiting') as next_try
        from deliveries where app_id = a.id and state in ('waiting', 'sending')) open
      cross join lateral (
-       select (select count(*) from deliveries where app_id = a.id and state = 'needs_you')::int as needs_you,
-              (select count(*) from deliveries where app_id = a.id and state = 'accepted' and delayed
+       select (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is null)::int as needs_you,
+              (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is not null)::int as extra_failed,
+              (select count(*) from deliveries where app_id = a.id and delayed
                  and accepted_at > now() - interval '24 hours')::int as late) settled
      left join lateral (
        select opened_at, closed_at from alerts where app_id = a.id and kind = 'held' and closed_at > now() - interval '24 hours'
@@ -80,6 +83,9 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     open: row.open,
     sending: row.sending,
     needsYou: row.needs_you,
+    extraFailed: row.extra_failed,
+    rejectionVersion: row.rejection_version,
+    rateLimited: row.rate_limited,
     oldestOpen: row.oldest?.toISOString() ?? null,
     nextTry: row.next_try?.toISOString() ?? null,
     lastHold: row.hold_from ? { from: row.hold_from.toISOString(), to: row.hold_to.toISOString() } : null,
@@ -89,16 +95,22 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
 
 async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertView[]> {
   const { rows } = await pool.query(
-    `select al.id, al.kind, al.app_id, al.last_status, al.opened_at, al.open_sent_at, al.send_error, w.alert_url,
+    `select al.id, al.kind, al.app_id, al.opened_at, al.open_sent_at, al.send_error, w.alert_url,
+            (${coolingDown}) as cooldown, (${exhausted}) as stopped,
+            case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
             coalesce(a.name, s.name) as about,
             case al.kind when 'signatures' then s.bad_signatures when 'too_large' then s.too_large
-              when 'turned_down' then (select count(*) from deliveries d where d.app_id = al.app_id and d.state = 'needs_you')
+              when 'turned_down' then rejected.total
               else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending')) end::int as count,
-            case when al.kind = 'turned_down' then (
+            case when rejected.status is not null then (
               select t.response_start from deliveries d join attempts t on t.delivery_id = d.id
-              where d.app_id = al.app_id and d.state = 'needs_you' and t.result = 'turned_down' order by t.finished_at desc limit 1) end as said
+              where d.app_id = al.app_id and d.state = 'needs_you' and d.accepted_at is null
+                and t.number = (select max(number) from attempts where delivery_id = d.id)
+                and t.result = 'turned_down' and t.status = rejected.status order by t.finished_at desc limit 1) end as said
      from alerts al join workspaces w on w.id = al.workspace_id left join apps a on a.id = al.app_id left join sources s on s.id = al.source_id
-     where al.workspace_id = $1 and al.closed_at is null and al.kind <> 'held' order by al.opened_at`,
+     ${rejectionSummary}
+     where al.workspace_id = $1 and al.closed_at is null and al.kind <> 'held'
+       and (al.kind <> 'turned_down' or rejected.total > 0) order by al.opened_at`,
     [workspace.id],
   );
   return rows.map((row) => ({
@@ -132,8 +144,10 @@ function spokenWords(response: Buffer): string | null {
   return said.length > SAID_LENGTH ? `${said.slice(0, SAID_LENGTH)}…` : said;
 }
 
-function messageState(row: { open_sent_at: Date | null; send_error: string | null; alert_url: string | null }, practice: boolean): AlertView['message'] {
+function messageState(row: { open_sent_at: Date | null; send_error: string | null; alert_url: string | null; cooldown: boolean; stopped: boolean }, practice: boolean): AlertView['message'] {
   if (row.open_sent_at) return 'sent';
   if (!practice && !row.alert_url) return 'no_address';
+  if (row.stopped) return 'stopped';
+  if (row.cooldown) return 'cooldown';
   return row.send_error ? 'failing' : 'sending';
 }
