@@ -1,0 +1,99 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { NowView } from '@/lib/view';
+import { clock, request, useAction, useLive } from './live';
+import { Panel } from './Panel';
+import styles from './Shell.module.css';
+
+interface StoreContext {
+  token: string;
+  api: string;
+  now: NowView | undefined;
+  refresh: () => Promise<unknown>;
+  openPanel: () => void;
+}
+
+const Store = createContext<StoreContext | null>(null);
+
+export function useStore(): StoreContext {
+  const store = useContext(Store);
+  if (!store) throw new Error('useStore needs a Shell around it.');
+  return store;
+}
+
+/** Everything around a workspace's pages. It also holds the live state, so the panel works on every page. */
+export function Shell({ token, children }: { token: string; children: ReactNode }) {
+  const api = `/api/w/${token}`;
+  const { data: now, error, refresh } = useLive<NowView>(`${api}/now`);
+  const [panel, setPanel] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const path = usePathname();
+  const onEvents = path.includes('/events');
+
+  const close = useCallback(() => {
+    setPanel(false);
+    opener.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && panel && close();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [panel, close]);
+
+  if (error?.status === 404) return <Missing />;
+
+  return (
+    <Store.Provider value={{ token, api, now, refresh, openPanel: () => setPanel(true) }}>
+      <div className={panel ? `${styles.frame} ${styles.withPanel}` : styles.frame}>
+        <div className={styles.main}>
+          <header className={styles.header}>
+            <Link href={`/w/${token}`} className={styles.name}>
+              Backstop
+            </Link>
+            <nav aria-label="Pages">
+              <Link href={`/w/${token}`} aria-current={onEvents ? undefined : 'page'}>
+                Now
+              </Link>
+              <Link href={`/w/${token}/events`} aria-current={onEvents ? 'page' : undefined}>
+                Events
+              </Link>
+            </nav>
+            <button ref={opener} className="button" aria-expanded={panel} onClick={() => (panel ? close() : setPanel(true))}>
+              {now && !now.practice ? 'Connect' : 'Practice'}
+            </button>
+          </header>
+          {error && now && (
+            <p className={styles.stale} role="status">
+              Can&apos;t reach Backstop. This is how things stood at {clock(now.at, true)}. Trying again.
+            </p>
+          )}
+          <main className={styles.content}>
+            {error && !now ? <p role="alert">{error.message}</p> : children}
+          </main>
+        </div>
+        {panel && <Panel onClose={close} />}
+      </div>
+    </Store.Provider>
+  );
+}
+
+function Missing() {
+  const open = useAction(async () => {
+    const { token } = await request<{ token: string }>('/api/workspaces', { method: 'POST' });
+    window.location.assign(`/w/${token}`);
+  });
+  return (
+    <main className={styles.missing}>
+      <h1>This workspace doesn&apos;t exist, or it was cleared.</h1>
+      <p>Practice stores are removed 7 days after the last visit. Check the address if you copied it by hand.</p>
+      <button className="button primary" onClick={open.run} disabled={open.busy}>
+        Open a new practice store
+      </button>
+      {open.error && <p role="alert">{open.error}</p>}
+    </main>
+  );
+}

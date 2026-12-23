@@ -1,0 +1,89 @@
+.page {
+  display: grid;
+  gap: clamp(2.5rem, 7vw, 5rem);
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: var(--gutter) var(--gutter) 4rem;
+}
+
+.name {
+  font-size: var(--text-l);
+  font-weight: 700;
+}
+
+.words {
+  display: grid;
+  justify-items: start;
+  gap: 1.25rem;
+  max-width: 34rem;
+}
+
+.words h1 {
+  font-size: var(--sentence);
+  font-weight: 640;
+  font-stretch: 94%;
+  line-height: 1.06;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.words p {
+  max-width: 32rem;
+}
+
+.words h1 + p {
+  font-size: var(--text-l);
+}
+
+.docket {
+  margin: 0;
+  max-width: 28rem;
+}
+
+.sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-height: 5.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  font-weight: 560;
+}
+
+.white {
+  background: var(--white);
+}
+
+.canary {
+  margin: -1px 0 0 0.75rem;
+  background: var(--canary);
+}
+
+.pink {
+  margin: -1px 0 0 1.5rem;
+  background: var(--pink);
+}
+
+.docket figcaption {
+  margin-top: 1rem;
+}
+
+@media (min-width: 60rem) {
+  .page {
+    grid-template-columns: 1fr 1fr;
+    min-height: 100vh;
+    align-content: start;
+  }
+
+  .name {
+    grid-column: 1 / -1;
+  }
+
+  .docket {
+    width: 100%;
+    margin-top: 0.75rem;
+    justify-self: end;
+  }
+}

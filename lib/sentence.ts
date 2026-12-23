@@ -9,6 +9,10 @@ export interface Sentence {
   text: string;
   /** What it means for her. Shown smaller, underneath. */
   detail: string;
+  /** The alert this is about, so the page doesn't list it a second time. */
+  alertId?: string;
+  /** The app a "Try now" or "Send again" button would act on. */
+  appId?: string;
 }
 
 export const WORKER_MISSING_SECONDS = 20;
@@ -65,6 +69,8 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'needs_you',
       text: `${refusing.about} is answering ${statusText(refusing.status)}${others(moreRefusing.length)}.`,
       detail: `${open ? `${count(open, 'event')} safe here. ` : ''}${refusingAdvice(refusing.status)} We'll carry on by ourselves once it accepts one.`,
+      alertId: refusing.id,
+      appId: refusing.appId ?? undefined,
     };
   }
 
@@ -75,17 +81,21 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'needs_you',
       text: `${late.name} hasn't taken ${count(late.open, 'event')} for over ${duration(secondsBetween(late.oldestOpen, at))}.`,
       detail: `${them(late.open)}'${late.open === 1 ? 's' : 're'} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
+      alertId: overdue!.id,
+      appId: late.id,
     };
   }
 
   const turnedDown = apps.filter((app) => app.needsYou > 0);
   if (turnedDown[0]) {
     const app = turnedDown[0];
-    const status = alertsOf('turned_down').find((alert) => alert.appId === app.id)?.status ?? app.lastStatus;
+    const alert = alertsOf('turned_down').find((candidate) => candidate.appId === app.id);
     return {
       tone: 'needs_you',
-      text: `${app.name} turned down ${count(app.needsYou, 'event')} with ${status}.`,
+      text: `${app.name} turned down ${count(app.needsYou, 'event')} with ${alert?.status ?? app.lastStatus}.`,
       detail: `Fix the cause, then send ${app.needsYou === 1 ? 'it' : 'them'} again.${turnedDown.length > 1 ? ` ${count(turnedDown.length - 1, 'other app')} turned events down too.` : ''}`,
+      alertId: alert?.id,
+      appId: app.id,
     };
   }
 
@@ -95,6 +105,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'needs_you',
       text: `${count(signature.count, 'request')} to your ${signature.about} address had a signature that doesn't match.`,
       detail: `We turned ${signature.count === 1 ? 'it' : 'them'} away. If you changed the secret at ${signature.about}, change it here too.`,
+      alertId: signature.id,
     };
   }
   const [large] = alertsOf('too_large');
@@ -103,6 +114,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'needs_you',
       text: `${count(large.count, 'request')} to your ${large.about} address ${large.count === 1 ? 'was' : 'were'} over 4 MB, so we couldn't keep ${large.count === 1 ? 'it' : 'them'}.`,
       detail: `Look for ${large.count === 1 ? 'it' : 'them'} in ${large.about}'s own list of deliveries.`,
+      alertId: large.id,
     };
   }
 
@@ -113,6 +125,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'waiting',
       text: `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`,
       detail: `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything.${held.length > 1 ? ` ${count(held.length - 1, 'other app')} is waiting too.` : ''}`,
+      appId: app.id,
     };
   }
 
@@ -123,6 +136,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
       tone: 'waiting',
       text: `${count(app.open, 'event')} on ${app.open === 1 ? 'its' : 'their'} way to ${app.name}.`,
       detail: nextTryText(app, at),
+      appId: app.id,
     };
   }
 

@@ -1,0 +1,46 @@
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  font-weight: 560;
+}
+
+.shape {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.accepted {
+  color: var(--accepted);
+}
+
+.waiting,
+.sending,
+.trying,
+.held {
+  color: var(--waiting);
+}
+
+.needs_you {
+  color: var(--needs-you);
+}
+
+.stamp {
+  display: inline-block;
+  padding: 0.1875rem 0.5rem 0.125rem;
+  border: 2px solid var(--accepted);
+  color: var(--accepted);
+  font-weight: 680;
+  font-stretch: 88%;
+  line-height: 1.2;
+  rotate: -2deg;
+  animation: land 150ms ease-in;
+}
+
+@keyframes land {
+  from {
+    scale: 1.35;
+    opacity: 0;
+  }
+}

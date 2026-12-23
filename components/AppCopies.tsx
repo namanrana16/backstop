@@ -1,0 +1,83 @@
+'use client';
+
+import Link from 'next/link';
+import { count, nextTryText, statusText } from '@/lib/sentence';
+import type { AppView } from '@/lib/view';
+import styles from './AppCopies.module.css';
+import { request, useAction } from './live';
+import { Mark } from './Mark';
+import { useStore } from './Shell';
+
+/** One coloured copy per app, with its state and the one thing you can do about it. */
+export function AppCopies({ apps, at }: { apps: AppView[]; at: string }) {
+  return (
+    <section aria-labelledby="apps">
+      <h2 id="apps" className="visuallyHidden">
+        Your apps
+      </h2>
+      <ul className={styles.copies}>
+        {apps.map((app) => (
+          <Copy key={app.id} app={app} at={at} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Copy({ app, at }: { app: AppView; at: string }) {
+  const { api, token, refresh } = useStore();
+  const act = useAction(async (action: string) => {
+    await request(`${api}/apps/${app.id}/${action}`, { method: 'POST' });
+    await refresh();
+  });
+  return (
+    <li className={styles.copy} data-colour={app.colour}>
+      <h3>{app.name}</h3>
+      <div className={styles.state}>
+        <State app={app} at={at} />
+        {act.error && <p role="alert">{act.error}</p>}
+      </div>
+      <div className={styles.actions}>
+        {app.needsYou > 0 && (
+          <Link className="button" href={`/w/${token}/events?app=${app.id}&state=needs_you`}>
+            See {app.needsYou === 1 ? 'it' : `all ${app.needsYou}`}
+          </Link>
+        )}
+        {app.open > 0 && (
+          <button className="button" disabled={act.busy || app.sending > 0} onClick={() => act.run('try-now')}>
+            Try now
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function State({ app, at }: { app: AppView; at: string }) {
+  if (app.heldSince) {
+    return (
+      <>
+        <Mark state="held">On hold, {count(app.open, 'event')} safe here</Mark>
+        <p className="small">
+          Last answer: {statusText(app.lastStatus)}. {nextTryText(app, at)}
+        </p>
+        <TurnedDown app={app} />
+      </>
+    );
+  }
+  if (app.open > 0) {
+    return (
+      <>
+        <Mark state="waiting">{count(app.open, 'event')} on the way</Mark>
+        <p className="small">{nextTryText(app, at)}</p>
+        <TurnedDown app={app} />
+      </>
+    );
+  }
+  if (app.needsYou > 0) return <TurnedDown app={app} />;
+  return app.lastStatus === null ? <p>Ready. Nothing sent to it yet.</p> : <Mark state="accepted">Has everything</Mark>;
+}
+
+function TurnedDown({ app }: { app: AppView }) {
+  return app.needsYou > 0 ? <Mark state="needs_you">Turned down {count(app.needsYou, 'event')}</Mark> : null;
+}

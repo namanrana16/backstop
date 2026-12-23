@@ -1,0 +1,97 @@
+.now {
+  display: grid;
+  gap: clamp(2.25rem, 5vw, 3.5rem);
+}
+
+/* The white top sheet, with the edges of the copies showing underneath. */
+.lead {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 0.75rem;
+  min-height: clamp(15rem, 26vw, 19rem);
+  margin-right: 12px;
+  padding: clamp(1.25rem, 3.5vw, 2.5rem);
+  background: var(--white);
+  box-shadow:
+    0 0 0 1px var(--line),
+    6px 6px 0 0 var(--canary),
+    6px 6px 0 1px var(--line),
+    12px 12px 0 0 var(--pink),
+    12px 12px 0 1px var(--line);
+}
+
+.lead h1 {
+  max-width: 22ch;
+  font-size: var(--sentence);
+  font-weight: 640;
+  font-stretch: 94%;
+  line-height: 1.06;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.needs_you h1 {
+  color: var(--needs-you);
+}
+
+.detail {
+  max-width: 38rem;
+  font-size: var(--text-l);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  margin-top: 0.75rem;
+}
+
+.message {
+  margin-top: auto;
+}
+
+.others li {
+  padding: 0.875rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.others li:first-child {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.blank span,
+.blankCopies span {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--rule);
+}
+
+.blank {
+  align-content: start;
+  gap: 0;
+}
+
+.blank span {
+  max-width: 32rem;
+  margin-top: clamp(2.5rem, 5vw, 3.75rem);
+}
+
+.blankCopies {
+  display: grid;
+}
+
+.blankCopies span {
+  height: 5.5rem;
+  background: none;
+  border: 1px solid var(--rule);
+}
+
+.blankCopies span + span {
+  border-top: 0;
+}

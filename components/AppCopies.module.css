@@ -1,0 +1,75 @@
+.copies {
+  display: grid;
+}
+
+.copy {
+  --copy: var(--white);
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 5.5rem;
+  border: 1px solid var(--line);
+  background: var(--copy);
+}
+
+.copy + .copy {
+  margin-top: -1px;
+}
+
+.copy[data-colour='canary'] {
+  --copy: var(--canary);
+}
+
+.copy[data-colour='pink'] {
+  --copy: var(--pink);
+}
+
+.copy[data-colour='sky'] {
+  --copy: var(--sky);
+}
+
+/* The stub: torn along a perforation, like a real docket. */
+.copy h3 {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0.75rem 1.25rem;
+  border-right: 3px dotted var(--line);
+  font-size: var(--text-l);
+  font-weight: 640;
+  line-height: 1.2;
+}
+
+.state {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.75rem 1.25rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-right: 1.25rem;
+}
+
+@media (max-width: 40rem) {
+  .copy {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .copy h3 {
+    grid-column: 1 / -1;
+    padding: 0.625rem 1rem 0.5rem;
+    border-right: 0;
+    border-bottom: 3px dotted var(--line);
+  }
+
+  .state {
+    padding: 0.75rem 1rem;
+  }
+
+  .actions {
+    padding: 0.75rem 1rem 0.75rem 0;
+  }
+}

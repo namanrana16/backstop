@@ -1,0 +1,85 @@
+.frame {
+  min-height: 100vh;
+}
+
+.main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 var(--gutter) 5rem;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.75rem, 3vw, 2rem);
+  padding: 1rem 0 clamp(1.25rem, 3vw, 2.25rem);
+}
+
+.name {
+  font-size: var(--text-l);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.header nav {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: auto;
+}
+
+.header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.625rem;
+  color: var(--quiet);
+  text-decoration: none;
+}
+
+.header nav a[aria-current='page'] {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.375rem;
+}
+
+.stale {
+  margin-bottom: 1.25rem;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--waiting);
+  background: var(--white);
+  color: var(--waiting);
+}
+
+.missing {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 15vh var(--gutter);
+}
+
+.missing h1 {
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+
+@media (min-width: 64rem) {
+  .withPanel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 23rem;
+  }
+
+  .withPanel .main {
+    width: 100%;
+  }
+}
+
+/* On a phone the panel covers the bottom half. Leave room to scroll past it. */
+@media (max-width: 63.99rem) {
+  .withPanel .main {
+    padding-bottom: 60vh;
+  }
+}
