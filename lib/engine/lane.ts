@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { transaction } from '../db';
+import type { AttemptKind, DeliveryState, Result, SourceKind } from '../types';
+import { clean } from '../sources/signature';
+import { closeAppAlert, openAppAlert } from './alerts';
+import {
+  EVENTS_TO_HOLD, FAILURES_TO_HOLD, LEASE_SECONDS, MAX_IN_FLIGHT,
+  probeWaitSeconds, readAnswer, retryWaitSeconds, slowDownSeconds,
+} from './policy';
+
+// Section 13 of the spec. A lane is all deliveries for one app.
+//
+// Every change to a lane starts by locking the app's row, so two workers, a finishing request and
+// a press of "Send again" take turns. Each change is one transaction: a crash leaves it done or undone.
+
+export interface Claimed {
+  deliveryId: string;
+  eventId: string;
+  attemptId: string;
+  leaseToken: string;
+  appId: string;
+  number: number;
+  kind: AttemptKind;
+  /** Null for a practice app, which lives inside this site. */
+  url: string | null;
+  signingSecret: string;
+  sourceKind: SourceKind;
+  type: string;
+  contentType: string;
+  body: Buffer;
+}
+
+export interface Answer {
+  /** Null when there was no answer at all. */
+  status: number | null;
+  error?: string | null;
+  retryAfter?: string | null;
+  durationMs: number;
+  responseStart?: Buffer | null;
+}
+
+interface App {
+  id: string;
+  held: boolean;
+  held_seconds: number;
+  probe_due: boolean;
+  told_to_wait: boolean;
+  last_accepted_at: Date | null;
+  last_result: Result | null;
+}
+
+/** Apps the worker should give a turn now. */
+export async function appsWithWork(pool: pg.Pool): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    `select a.id from apps a
+     where (a.resume_after is null or a.resume_after <= now())
+       and case when a.held_at is not null then a.next_probe_at <= now()
+           else exists (select 1 from deliveries d where d.app_id = a.id
+                        and ((d.state = 'waiting' and d.next_try_at <= now())
+                          or (d.state = 'sending' and d.lease_until < now()))) end`,
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Takes up to `max` deliveries to send now. While the app is held that is at most one probe. */
+export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT): Promise<Claimed[]> {
+  return transaction(pool, async (db) => {
+    const app = await lockApp(db, appId);
+    // Checked under the lock: a turn already running would otherwise ignore "slow down".
+    if (!app || app.told_to_wait || (app.held && !app.probe_due)) return [];
+
+    const inFlight = await countInFlight(db, appId);
+    const room = app.held ? Number(inFlight === 0) : Math.min(max, MAX_IN_FLIGHT - inFlight);
+    if (room <= 0) return [];
+
+    const chosen = await choose(db, app, room);
+    if (app.held) {
+      if (!chosen.length) await endHold(db, appId);
+      // Never null. If this worker dies, the next probe still comes.
+      else await setNextProbe(db, appId, LEASE_SECONDS);
+    }
+    if (!chosen.length) return [];
+    return startAttempts(db, chosen, app.held);
+  });
+}
+
+/** Records an answer and decides what happens next to the delivery and to its lane. */
+export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise<void> {
+  const result = readAnswer(answer.status);
+  return transaction(pool, async (db) => {
+    const app = await lockApp(db, claimed.appId);
+    if (!app) return; // The workspace was cleared while we were sending.
+    await recordAttempt(db, claimed, answer, result);
+
+    const { rows } = await db.query<{ state: DeliveryState; lease_token: string | null; tries: number; waited: number }>(
+      `select state, lease_token, tries, extract(epoch from now() - queued_at)::float as waited from deliveries where id = $1`,
+      [claimed.deliveryId],
+    );
+    const delivery = rows[0];
+    if (!delivery) return;
+    if (delivery.state !== 'sending' || delivery.lease_token !== claimed.leaseToken) {
+      // Too late: another worker has this delivery, or it is settled. The app does have it if it said yes.
+      if (result === 'accepted') await markAccepted(db, claimed.deliveryId, answer.status);
+      return;
+    }
+
+    await noteAnswer(db, app, result, answer.status);
+    if (result === 'accepted' || result === 'turned_down') {
+      if (result === 'accepted') await markAccepted(db, claimed.deliveryId, answer.status);
+      else await markTurnedDown(db, claimed, answer);
+      // Either answer proves the app is up.
+      await db.query(
+        `update apps set failures_in_a_row = 0, last_accepted_at = case when $2 then now() else last_accepted_at end where id = $1`,
+        [app.id, result === 'accepted'],
+      );
+      if (app.held) await endHold(db, app.id);
+    } else if (result === 'slow_down') {
+      await waitAsAsked(db, app, claimed.deliveryId, slowDownSeconds(answer.retryAfter ?? null, new Date()));
+    } else {
+      const wait = retryWaitSeconds(delivery.tries + 1, delivery.waited);
+      await db.query(
+        `update deliveries set state = 'waiting', lease_token = null, lease_until = null, tries = tries + 1, delayed = true,
+           last_failed_at = now(), next_try_at = now() + make_interval(secs => $2), next_kind = 'retry',
+           last_status = $3, last_error = $4
+         where id = $1`,
+        [claimed.deliveryId, wait, answer.status, clean(answer.error)],
+      );
+      await noteFailure(db, app, claimed.kind, answer.status);
+    }
+  });
+}
+
+/** Puts one settled delivery back in line. Returns 0 if someone, or an earlier press, got there first. */
+export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string, lastTriedAt: string | null): Promise<number> {
+  return transaction(pool, async (db) => {
+    const { rows } = await db.query<{ app_id: string }>(
+      `select d.app_id from deliveries d join apps a on a.id = d.app_id where d.id = $1 and a.workspace_id = $2`,
+      [deliveryId, workspaceId],
+    );
+    if (!rows[0]) return 0;
+    return requeue(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'accepted') and last_tried_at::text is not distinct from $3`, [
+      deliveryId, lastTriedAt,
+    ]);
+  });
+}
+
+/** Puts back everything this app turned down. */
+export function sendAllAgain(pool: pg.Pool, workspaceId: string, appId: string): Promise<number> {
+  return transaction(pool, async (db) =>
+    (await belongsTo(db, appId, workspaceId)) ? requeue(db, appId, `state = 'needs_you'`, []) : 0,
+  );
+}
+
+/** Stops waiting: probes a held app, or makes its waiting deliveries due. */
+export function tryNow(pool: pg.Pool, workspaceId: string, appId: string): Promise<number> {
+  return transaction(pool, async (db) => {
+    if (!(await belongsTo(db, appId, workspaceId))) return 0;
+    const app = await lockApp(db, appId);
+    if (!app) return 0;
+    await db.query(`update apps set resume_after = null where id = $1`, [appId]);
+    if (app.held) {
+      await setNextProbe(db, appId, 0);
+      return 1;
+    }
+    const { rowCount } = await db.query(
+      `update deliveries set next_try_at = now() where app_id = $1 and state = 'waiting' and next_try_at > now()`, [appId]);
+    return rowCount ?? 0;
+  });
+}
+
+// ---------------------------------------------------------------- the lock
+
+/**
+ * `for no key update` and not `for update`: saving an event briefly shares a lock on this row through
+ * its foreign key. The stronger lock would let one stuck lane stop us receiving events.
+ */
+async function lockApp(db: pg.PoolClient, appId: string): Promise<App | undefined> {
+  const { rows } = await db.query<App>(
+    `select id, held_at is not null as held, coalesce(extract(epoch from now() - held_at), 0)::float as held_seconds,
+            coalesce(next_probe_at <= now(), false) as probe_due, coalesce(resume_after > now(), false) as told_to_wait,
+            last_accepted_at, last_result
+     from apps where id = $1 for no key update`,
+    [appId],
+  );
+  return rows[0];
+}
+
+async function belongsTo(db: pg.PoolClient, appId: string, workspaceId: string): Promise<boolean> {
+  const { rowCount } = await db.query(`select 1 from apps where id = $1 and workspace_id = $2`, [appId, workspaceId]);
+  return rowCount === 1;
+}
+
+// ---------------------------------------------------------------- claiming
+
+async function countInFlight(db: pg.PoolClient, appId: string): Promise<number> {
+  const { rows } = await db.query<{ count: number }>(
+    `select count(*)::int as count from deliveries where app_id = $1 and state = 'sending' and lease_until >= now()`, [appId]);
+  return rows[0]!.count;
+}
+
+interface Chosen { id: string; next_kind: AttemptKind }
+
+/** Due deliveries, oldest first. For a held app, whichever was tried longest ago, due or not. */
+async function choose(db: pg.PoolClient, app: App, room: number): Promise<Chosen[]> {
+  const abandoned = `(state = 'sending' and lease_until < now())`;
+  const { rows } = await db.query<Chosen>(
+    app.held
+      ? `select id, next_kind from deliveries where app_id = $1 and (state = 'waiting' or ${abandoned})
+         order by last_tried_at nulls first, created_at, id limit $2`
+      : `select id, next_kind from deliveries where app_id = $1 and ((state = 'waiting' and next_try_at <= now()) or ${abandoned})
+         order by created_at, id limit $2`,
+    [app.id, room],
+  );
+  return rows;
+}
+
+async function startAttempts(db: pg.PoolClient, chosen: Chosen[], probing: boolean): Promise<Claimed[]> {
+  const ids = chosen.map((delivery) => delivery.id);
+  // An attempt still open here belongs to a worker that stopped before hearing back.
+  await db.query(`update attempts set result = 'unknown', finished_at = now() where delivery_id = any($1) and finished_at is null`, [ids]);
+
+  const leaseToken = randomUUID();
+  await db.query(
+    `update deliveries set state = 'sending', lease_token = $2, lease_until = now() + make_interval(secs => $3),
+       last_tried_at = now(), next_kind = 'retry'
+     where id = any($1)`,
+    [ids, leaseToken, LEASE_SECONDS],
+  );
+  const kinds = chosen.map((delivery) => (probing ? 'probe' : delivery.next_kind));
+  const { rows } = await db.query(
+    `with started as (
+       insert into attempts (delivery_id, number, kind)
+       select c.id, 1 + coalesce((select max(number) from attempts a where a.delivery_id = c.id), 0), c.kind
+       from unnest($1::uuid[], $2::text[]) as c (id, kind)
+       returning id, delivery_id, number, kind
+     )
+     select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, d.event_id as "eventId",
+            a.id as "appId", a.url, a.signing_secret as "signingSecret", s.kind as "sourceKind", e.type, e.body,
+            coalesce(e.headers ->> 'content-type', 'application/json') as "contentType"
+     from started t join deliveries d on d.id = t.delivery_id join apps a on a.id = d.app_id
+       join events e on e.id = d.event_id join sources s on s.id = e.source_id
+     order by d.created_at, d.id`,
+    [ids, kinds],
+  );
+  return rows.map((row) => ({ ...row, leaseToken }));
+}
+
+// ---------------------------------------------------------------- finishing
+
+async function recordAttempt(db: pg.PoolClient, claimed: Claimed, answer: Answer, result: Result) {
+  await db.query(
+    `update attempts set finished_at = now(), duration_ms = $2, status = $3, result = $4, error = $5, response_start = $6 where id = $1`,
+    [claimed.attemptId, Math.round(answer.durationMs), answer.status, result, clean(answer.error), answer.responseStart ?? null],
+  );
+}
+
+async function markAccepted(db: pg.PoolClient, deliveryId: string, status: number | null) {
+  await db.query(
+    `update deliveries set state = 'accepted', accepted_at = coalesce(accepted_at, now()), lease_token = null, lease_until = null,
+       last_status = $2, last_error = null
+     where id = $1`,
+    [deliveryId, status],
+  );
+}
+
+async function markTurnedDown(db: pg.PoolClient, claimed: Claimed, answer: Answer) {
+  await db.query(
+    `update deliveries set state = 'needs_you', delayed = true, last_failed_at = now(), lease_token = null, lease_until = null,
+       last_status = $2, last_error = null
+     where id = $1`,
+    [claimed.deliveryId, answer.status],
+  );
+  await openAppAlert(db, claimed.appId, 'turned_down', answer.status);
+}
+
+/** Two refusals in a row raise an alert. Any other answer clears it. */
+async function noteAnswer(db: pg.PoolClient, app: App, result: Result, status: number | null) {
+  await db.query(`update apps set last_result = $2, last_status = $3 where id = $1`, [app.id, result, status]);
+  if (result !== 'refusing') await closeAppAlert(db, app.id, 'refusing');
+  else if (app.last_result === 'refusing') await openAppAlert(db, app.id, 'refusing', status);
+}
+
+async function waitAsAsked(db: pg.PoolClient, app: App, deliveryId: string, seconds: number) {
+  await db.query(`update apps set resume_after = now() + make_interval(secs => $2) where id = $1`, [app.id, seconds]);
+  await db.query(
+    `update deliveries set state = 'waiting', lease_token = null, lease_until = null, last_status = 429, last_error = null,
+       next_try_at = now() + make_interval(secs => $2)
+     where id = $1`,
+    [deliveryId, seconds],
+  );
+  if (app.held) await setNextProbe(db, app.id, seconds);
+}
+
+async function noteFailure(db: pg.PoolClient, app: App, kind: AttemptKind, status: number | null) {
+  const { rows } = await db.query<{ failures: number }>(
+    `update apps set failures_in_a_row = failures_in_a_row + 1 where id = $1 returning failures_in_a_row as failures`, [app.id]);
+  if (app.held) {
+    if (kind === 'probe') await setNextProbe(db, app.id, probeWaitSeconds(app.held_seconds));
+    return;
+  }
+  if (rows[0]!.failures >= FAILURES_TO_HOLD && (await eventsFailing(db, app)) >= EVENTS_TO_HOLD) {
+    await startHold(db, app.id, status);
+  }
+}
+
+/** How many different events have failed since the app last accepted one. One bad event isn't the app's fault. */
+async function eventsFailing(db: pg.PoolClient, app: App): Promise<number> {
+  const { rows } = await db.query<{ count: number }>(
+    `select count(*)::int as count from deliveries d join apps a on a.id = d.app_id
+     where d.app_id = $1 and d.state in ('waiting', 'sending') and d.last_failed_at is not null
+       and (a.last_accepted_at is null or d.last_failed_at > a.last_accepted_at)`,
+    [app.id],
+  );
+  return rows[0]!.count;
+}
+
+// ---------------------------------------------------------------- holding
+
+async function startHold(db: pg.PoolClient, appId: string, status: number | null) {
+  await db.query(
+    `update apps set held_at = now(), next_probe_at = now() + make_interval(secs => $2) where id = $1`, [appId, probeWaitSeconds(0)]);
+  await db.query(`update deliveries set delayed = true where app_id = $1 and state in ('waiting', 'sending')`, [appId]);
+  await openAppAlert(db, appId, 'held', status);
+}
+
+async function endHold(db: pg.PoolClient, appId: string) {
+  await db.query(`update apps set held_at = null, next_probe_at = null, failures_in_a_row = 0 where id = $1`, [appId]);
+  // Marked again: an event can arrive while the hold is starting and miss the first marking.
+  await db.query(`update deliveries set delayed = true where app_id = $1 and state in ('waiting', 'sending')`, [appId]);
+  await db.query(`update deliveries set next_try_at = now(), tries = 0 where app_id = $1 and state = 'waiting'`, [appId]);
+  await closeAppAlert(db, appId, 'held');
+}
+
+async function setNextProbe(db: pg.PoolClient, appId: string, seconds: number) {
+  await db.query(`update apps set next_probe_at = now() + make_interval(secs => $2) where id = $1`, [appId, seconds]);
+}
+
+/** `condition` is written in this file, never by a visitor. */
+async function requeue(db: pg.PoolClient, appId: string, condition: string, values: unknown[]): Promise<number> {
+  const app = await lockApp(db, appId);
+  if (!app) return 0;
+  const { rowCount } = await db.query(
+    `update deliveries set state = 'waiting', tries = 0, queued_at = now(), next_try_at = now(), next_kind = 'resend'
+     where app_id = $1 and ${condition}`,
+    [appId, ...values],
+  );
+  if (app.held && rowCount) await setNextProbe(db, appId, 0);
+  return rowCount ?? 0;
+}

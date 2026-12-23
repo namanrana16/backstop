@@ -1,0 +1,53 @@
+import type { Result } from '../types';
+
+// Every number and rule from section 5 of the spec. Nothing here touches a database or a clock.
+
+export const MAX_IN_FLIGHT = 5;
+export const MAX_STARTS_PER_SECOND = 10;
+export const TIMEOUT_MS = 10_000;
+/** Longer than the timeout, so a lease only runs out if the worker died. */
+export const LEASE_SECONDS = 30;
+export const FAILURES_TO_HOLD = 3;
+export const EVENTS_TO_HOLD = 2;
+export const OVERDUE_SECONDS = 30 * 60;
+
+const FIRST_WAITS = [5, 15, 30];
+const JITTER = 0.2;
+const DEFAULT_SLOW_DOWN = 30;
+const LONGEST_SLOW_DOWN = 60 * 60;
+
+/** Answers that mean the app, or whatever stands in its place, is set up wrong. */
+const REFUSING = new Set([401, 403, 404, 405, 410]);
+/** 4xx answers that say "later" and not "no". */
+const TRY_LATER = new Set([408, 425]);
+
+/** What an app's answer means. `null` is no answer at all. */
+export function readAnswer(status: number | null): Result {
+  if (status === null) return 'trouble';
+  if (status >= 200 && status < 300) return 'accepted';
+  if (status === 429) return 'slow_down';
+  if (REFUSING.has(status) || (status >= 300 && status < 400)) return 'refusing';
+  if (status >= 400 && status < 500 && !TRY_LATER.has(status)) return 'turned_down';
+  return 'trouble';
+}
+
+/** Seconds until the next try. `tries` counts failures so far, including the one just now. */
+export function retryWaitSeconds(tries: number, waitedSeconds: number, random = Math.random): number {
+  const wait = FIRST_WAITS[tries - 1] ?? (waitedSeconds < OVERDUE_SECONDS ? 60 : 300);
+  return wait * (1 + (random() * 2 - 1) * JITTER);
+}
+
+/** Seconds between probes of a held app. */
+export function probeWaitSeconds(heldSeconds: number): number {
+  if (heldSeconds < 60) return 10;
+  if (heldSeconds < 300) return 30;
+  return 60;
+}
+
+/** Reads `Retry-After`, which may be seconds or a date. */
+export function slowDownSeconds(retryAfter: string | null, now: Date): number {
+  const text = retryAfter?.trim() ?? '';
+  const seconds = /^\d+$/.test(text) ? Number(text) : (Date.parse(text) - now.getTime()) / 1000;
+  if (Number.isNaN(seconds)) return DEFAULT_SLOW_DOWN;
+  return Math.min(LONGEST_SLOW_DOWN, Math.max(1, Math.ceil(seconds)));
+}
