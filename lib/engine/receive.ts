@@ -8,8 +8,8 @@ import type { SourceKind } from '../types';
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const PRACTICE_EVENTS = 5_000;
 const PRACTICE_BYTES = 100 * 1024 * 1024;
-/** Practice stores stop taking events here, which leaves room to finish what was accepted. */
-const DATABASE_BYTES = 400 * 1024 * 1024;
+/** All practice stores together. Leaves room in a 500 MB database to finish what was accepted. */
+const ALL_PRACTICE_BYTES = 300 * 1024 * 1024;
 
 export interface ReceiveRequest {
   token: string;
@@ -29,6 +29,7 @@ interface Source {
   kind: SourceKind;
   secret: string | null;
   full: boolean;
+  all_full: boolean;
 }
 
 /**
@@ -50,6 +51,7 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
       return refuse(401, "The signature doesn't match this source's secret.");
     }
     if (source.full) return refuse(429, 'This practice store is full. Press "Start over" to empty it.');
+    if (source.all_full) return refuse(429, 'There is no room for more practice events right now. Try again later.');
 
     const description = describe(source.kind, request);
     const saved = await save(pool, source, request, description);
@@ -65,11 +67,11 @@ const refuse = (status: number, error: string): ReceiveAnswer => ({ status, body
 async function findSource(pool: pg.Pool, token: string): Promise<Source | undefined> {
   const { rows } = await pool.query<Source>(
     `select s.id, s.workspace_id, s.kind, s.secret,
-            w.practice and (w.used_events >= $2 or w.used_bytes >= $3
-              or coalesce((select database_bytes from worker_status), 0) >= $4) as full
+            w.practice and (w.used_events >= $2 or w.used_bytes >= $3) as full,
+            w.practice and coalesce((select practice_bytes from worker_status), 0) >= $4 as all_full
      from sources s join workspaces w on w.id = s.workspace_id
      where s.token = $1`,
-    [token, PRACTICE_EVENTS, PRACTICE_BYTES, DATABASE_BYTES],
+    [token, PRACTICE_EVENTS, PRACTICE_BYTES, ALL_PRACTICE_BYTES],
   );
   return rows[0];
 }

@@ -56,11 +56,15 @@ async function readStart(response: Response): Promise<Buffer> {
   if (!reader) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (size < RESPONSE_BYTES_KEPT) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.length;
+  try {
+    while (size < RESPONSE_BYTES_KEPT) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+    }
+  } catch {
+    // The status already told us what the app decided. A body that breaks off doesn't change it.
   }
   await reader.cancel().catch(() => {});
   return Buffer.concat(chunks).subarray(0, RESPONSE_BYTES_KEPT);

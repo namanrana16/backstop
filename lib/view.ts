@@ -30,6 +30,8 @@ export interface AlertView {
   status: number | null;
   count: number;
   openedAt: string;
+  /** What the app said about the last event it turned down. */
+  said: string | null;
   message: 'sent' | 'sending' | 'failing' | 'no_address';
 }
 
@@ -62,6 +64,8 @@ export interface NowView {
   followUp: FollowUp;
   events: number;
   eventsToday: number;
+  /** Events that arrived before there was any app to send them to. */
+  unsent: number;
   inbox: { id: string; text: string; receivedAt: string }[];
 }
 
@@ -98,7 +102,9 @@ export interface DeliveryView {
   acceptedAt: string | null;
   lastTriedAt: string | null;
   held: boolean;
+  /** The latest ones. `tries` counts them all. */
   attempts: AttemptView[];
+  tries: number;
 }
 
 export interface EventView extends Omit<EventRow, 'deliveries'> {
@@ -106,6 +112,5 @@ export interface EventView extends Omit<EventRow, 'deliveries'> {
   size: number;
   repeats: number;
   headers: Record<string, string>;
-  body: string;
   deliveries: DeliveryView[];
 }

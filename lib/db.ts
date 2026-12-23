@@ -17,7 +17,10 @@ export function database(): pg.Pool {
 export function openPool(url: string, max: number): pg.Pool {
   const pool = new pg.Pool({ ...connectionOptions(url), max, connectionTimeoutMillis: 5_000 });
   // An idle connection that drops must not end the process. The next query opens a new one.
-  pool.on('error', (error) => console.error('Idle database connection lost:', error.message));
+  const lost = (error: Error) => console.error('Database connection lost:', error.message);
+  pool.on('error', lost);
+  // The pool listens only to idle connections. One lost during a transaction would end the process.
+  pool.on('connect', (client) => client.on('error', lost));
   return pool;
 }
 

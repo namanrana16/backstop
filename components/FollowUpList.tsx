@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { count } from '@/lib/sentence';
 import type { AppView, FollowUp, Person } from '@/lib/view';
 import styles from './FollowUpList.module.css';
+import { Button } from './Button';
 import { clock, request, useAction } from './live';
 import { Mark, Stamp } from './Mark';
 import { useStore } from './Shell';
@@ -13,6 +14,7 @@ import { useStore } from './Shell';
 export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: AppView[] }) {
   const watched = apps.filter((app) => app.customersNotice).map((app) => app.name);
   const { people, outstanding, late, unnamed } = followUp;
+  const lateFor = [...new Set(people.filter((person) => person.state === 'accepted').map((person) => person.app))];
   return (
     <section aria-labelledby="follow-up">
       <div className={styles.head}>
@@ -20,7 +22,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
           <h2 id="follow-up">{heading(outstanding, late)}</h2>
           {outstanding > 0 && late > 0 && (
             <p>
-              For {late.toLocaleString('en')} more, {watched[0]} accepted the event late.
+              For {late.toLocaleString('en')} more, {lateFor.join(' and ') || 'the app'} accepted the event late.
             </p>
           )}
         </div>
@@ -49,7 +51,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
       {unnamed > 0 && <p className={styles.more}>{count(unnamed, 'delayed event')} with no customer we could read.</p>}
       <p className={`${styles.limits} quiet small`}>
         {watched.length
-          ? `Accepted means ${watched.join(' or ')} answered 2xx. It doesn't prove the order was made. This covers events that reached Backstop.`
+          ? `Accepted means ${watched.join(' or ')} answered “OK” (a 2xx status). It doesn't prove the order was made. This covers events that reached Backstop.`
           : 'None of your apps is marked as one your customers would notice, so nobody is listed here.'}
       </p>
     </section>
@@ -75,9 +77,9 @@ function CopyOutstanding({ outstanding }: { outstanding: number }) {
   });
   return (
     <div className={styles.copy}>
-      <button className="button" disabled={!outstanding || copy.busy} onClick={copy.run}>
+      <Button disabled={!outstanding} busy={copy.busy} onClick={copy.run}>
         {copied ? 'Copied' : outstanding ? 'Copy outstanding' : 'Nobody outstanding'}
-      </button>
+      </Button>
       {copy.error && <p role="alert">{copy.error}</p>}
       <span className="visuallyHidden" role="status">{copied ? `${count(outstanding, 'customer')} copied.` : ''}</span>
     </div>

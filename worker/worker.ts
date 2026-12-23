@@ -107,7 +107,8 @@ export class Worker {
     const now = Date.now();
     if (now - this.lastMinute > 60_000) {
       this.lastMinute = now;
-      await this.pool.query(`update worker_status set database_bytes = pg_database_size(current_database())`);
+      await this.pool.query(
+        `update worker_status set practice_bytes = (select coalesce(sum(used_bytes), 0) from workspaces where practice)`);
     }
     if (now - this.lastHour > 3_600_000) {
       this.lastHour = now;

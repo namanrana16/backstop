@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
+import { Button } from '@/components/Button';
 import { FollowUpList } from '@/components/FollowUpList';
 import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
 import { useStore } from '@/components/Shell';
 import { alertMessage, count, describe, type Sentence } from '@/lib/sentence';
-import type { AlertView, NowView } from '@/lib/view';
+import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
 
 export default function NowPage() {
@@ -19,11 +20,12 @@ export default function NowPage() {
 
   if (!now || !sentence) return <Loading />;
   const rest = now.alerts.filter((alert) => alert.id !== sentence.alertId);
+  const leadAsks = sentence.tone === 'needs_you' ? sentence.appId : undefined;
   return (
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
-      {rest.length > 0 && <OtherAlerts alerts={rest} />}
-      <AppCopies apps={now.apps} at={now.at} />
+      {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
+      <AppCopies apps={now.apps} at={now.at} handled={leadAsks} />
       {now.events > 0 && <FollowUpList followUp={now.followUp} apps={now.apps} />}
     </div>
   );
@@ -34,6 +36,11 @@ function Lead({ now, sentence }: { now: NowView; sentence: Sentence }) {
   return (
     <section className={`${styles.lead} ${styles[sentence.tone]}`} aria-label="How things are">
       <h1 aria-live="polite">{sentence.text}</h1>
+      {alert?.said && (
+        <p className={styles.detail}>
+          Its answer: <q>{alert.said}</q>
+        </p>
+      )}
       <p className={styles.detail}>{sentence.detail}</p>
       <LeadAction now={now} sentence={sentence} />
       {alert && <MessageState alert={alert} />}
@@ -42,46 +49,71 @@ function Lead({ now, sentence }: { now: NowView; sentence: Sentence }) {
 }
 
 function LeadAction({ now, sentence }: { now: NowView; sentence: Sentence }) {
-  const { api, refresh, openPanel } = useStore();
-  const report = useRef('');
-  const act = useAction(async (path: string, body?: unknown) => {
-    const result = await request<{ sent?: number }>(`${api}${path}`, { method: 'POST', body });
-    report.current = result.sent === undefined ? '' : `${count(result.sent, 'event')} back in line.`;
-    await refresh();
-  });
+  const { openPanel } = useStore();
+  const act = useReported();
   const app = now.apps.find((candidate) => candidate.id === sentence.appId);
 
-  let button = null;
-  if (sentence.tone === 'empty') {
-    button = now.practice ? (
+  let buttons = null;
+  if (sentence.tone === 'empty' && now.practice) {
+    buttons = (
       <>
-        <button className="button primary" disabled={act.busy} onClick={() => act.run('/practice/send', { kind: 'payment' })}>
+        <Button primary busy={act.busy} onClick={() => act.run('/practice/send', { kind: 'payment' })}>
           {act.busy ? 'Sending' : 'Send a sample payment'}
-        </button>
-        <button className="button" onClick={openPanel}>
-          See everything you can try
-        </button>
+        </Button>
+        <Button onClick={openPanel}>See everything you can try</Button>
       </>
-    ) : (
-      <button className="button primary" onClick={openPanel}>
-        See your receiving addresses
-      </button>
     );
-  } else if (app?.needsYou && sentence.tone === 'needs_you' && !app.heldSince) {
-    button = (
-      <button className="button primary" disabled={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`)}>
-        {act.busy ? 'Putting them back in line' : app.needsYou === 1 ? 'Send it again' : `Send all ${app.needsYou} again`}
-      </button>
-    );
+  } else if (sentence.tone === 'empty') {
+    buttons = <Button onClick={openPanel}>See your receiving addresses</Button>;
+  } else if (app && sentence.tone === 'needs_you') {
+    buttons = <AppAction kind={now.alerts.find((alert) => alert.id === sentence.alertId)?.kind} app={app} act={act} primary />;
   }
-  if (!button && !report.current) return null;
+  if (!buttons && !act.report && !act.error) return null;
   return (
     <div className={styles.actions}>
-      {button}
+      {buttons}
+      <p role="status">{act.report}</p>
       {act.error && <p role="alert">{act.error}</p>}
-      <p className="visuallyHidden" role="status">{report.current}</p>
     </div>
   );
+}
+
+type Reported = ReturnType<typeof useReported>;
+
+/** The button that fits an alert: send again what was turned down, or stop waiting for the next try. */
+function AppAction({ kind, app, act, primary }: { kind?: AlertView['kind']; app: AppView; act: Reported; primary?: boolean }) {
+  if (kind === 'turned_down' && app.needsYou > 0) {
+    return (
+      <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`)}>
+        {app.needsYou === 1 ? 'Send it again' : `Send all ${app.needsYou} again`}
+      </Button>
+    );
+  }
+  if ((kind === 'refusing' || kind === 'overdue') && app.open > 0) {
+    return (
+      <Button primary={primary} busy={act.busy || app.sending > 0} onClick={() => act.run(`/apps/${app.id}/try-now`)}>
+        Try now
+      </Button>
+    );
+  }
+  return null;
+}
+
+/** Runs an action and says for a few seconds how many events it put back in line. */
+function useReported() {
+  const { api, refresh } = useStore();
+  const [report, setReport] = useState('');
+  useEffect(() => {
+    if (!report) return;
+    const timer = setTimeout(() => setReport(''), 4_000);
+    return () => clearTimeout(timer);
+  }, [report]);
+  const action = useAction(async (path: string, body?: unknown) => {
+    const { sent } = await request<{ sent?: number }>(`${api}${path}`, { method: 'POST', body });
+    if (path.endsWith('send-all-again')) setReport(`${count(sent ?? 0, 'event')} back in line.`);
+    await refresh();
+  });
+  return { ...action, report };
 }
 
 const MESSAGE: Record<AlertView['message'], string> = {
@@ -99,19 +131,31 @@ function MessageState({ alert }: { alert: AlertView }) {
   );
 }
 
-function OtherAlerts({ alerts }: { alerts: AlertView[] }) {
+function OtherAlerts({ alerts, apps }: { alerts: AlertView[]; apps: AppView[] }) {
   return (
     <section>
       <h2>Also needs you</h2>
       <ul className={styles.others}>
         {alerts.map((alert) => (
-          <li key={alert.id}>
-            <p>{alertMessage({ ...alert, last_status: alert.status, closing: false })}</p>
-            <MessageState alert={alert} />
-          </li>
+          <OtherAlert key={alert.id} alert={alert} app={apps.find((app) => app.id === alert.appId)} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function OtherAlert({ alert, app }: { alert: AlertView; app?: AppView }) {
+  const act = useReported();
+  return (
+    <li>
+      <div>
+        <p>{alertMessage({ ...alert, last_status: alert.status, closing: false })}</p>
+        <MessageState alert={alert} />
+        <p role="status">{act.report}</p>
+        {act.error && <p role="alert">{act.error}</p>}
+      </div>
+      {app && <AppAction kind={alert.kind} app={app} act={act} />}
+    </li>
   );
 }
 

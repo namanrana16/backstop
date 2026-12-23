@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { NowView } from '@/lib/view';
+import { Button } from './Button';
 import { clock, request, useAction, useLive } from './live';
 import { Panel } from './Panel';
 import styles from './Shell.module.css';
@@ -30,6 +31,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   const { data: now, error, refresh } = useLive<NowView>(`${api}/now`);
   const [panel, setPanel] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const router = useRouter();
   const path = usePathname();
   const onEvents = path.includes('/events');
 
@@ -40,10 +42,18 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   }, []);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && panel && close();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && panel) close();
+      const typing = event.target instanceof HTMLElement && event.target.closest('input[type=search], select, textarea');
+      if (event.key !== '/' || typing || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      const search = document.getElementById('search');
+      if (search) search.focus();
+      else router.push(`/w/${token}/events#search`);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [panel, close]);
+  }, [panel, close, router, token]);
 
   if (error?.status === 404) return <Missing />;
 
@@ -91,9 +101,9 @@ function Missing() {
     <main className={styles.missing}>
       <h1>This workspace doesn&apos;t exist, or it was cleared.</h1>
       <p>Practice stores are removed 7 days after the last visit. Check the address if you copied it by hand.</p>
-      <button className="button primary" onClick={open.run} disabled={open.busy}>
+      <Button primary busy={open.busy} onClick={open.run}>
         Open a new practice store
-      </button>
+      </Button>
       {open.error && <p role="alert">{open.error}</p>}
     </main>
   );

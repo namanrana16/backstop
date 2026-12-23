@@ -107,18 +107,3 @@ export async function setMode(pool: pg.Pool, workspaceId: string, appId: string,
   );
   if (!rowCount) throw new Problem(404, 'There is no such practice app.');
 }
-
-/** Empties the store but keeps its address, senders and apps. */
-export async function startOver(pool: pg.Pool, workspaceId: string) {
-  await pool.query(
-    `with gone as (delete from events where workspace_id = $1),
-          quiet as (delete from alerts where workspace_id = $1),
-          silent as (delete from inbox_messages where workspace_id = $1),
-          senders as (update sources set last_good_at = null, bad_signatures = 0, bad_signature_at = null, too_large = 0, too_large_at = null where workspace_id = $1),
-          apps as (update apps set practice_mode = 'working', practice_until = null, held_at = null, next_probe_at = null, failures_in_a_row = 0,
-                     last_accepted_at = null, last_status = null, last_result = null, resume_after = null
-                   where workspace_id = $1 and practice_mode is not null)
-     update workspaces set used_events = 0, used_bytes = 0 where id = $1`,
-    [workspaceId],
-  );
-}

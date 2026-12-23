@@ -11,10 +11,10 @@ const app = (changes: Partial<AppView> = {}): AppView => ({
   open: 0, sending: 0, needsYou: 0, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
 });
 const alert = (changes: Partial<AlertView>): AlertView => ({
-  id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), message: 'sent', ...changes,
+  id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, unsent: 0, inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -68,15 +68,20 @@ group('the sentence', () => {
     expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38) }, acceptedLate: 8 })] }).text).toBe('Orders app is back. It was down for 22 seconds.');
   });
 
+  test('does not call events accepted when there was no app to accept them', () => {
+    expect(say({ apps: [], events: 3 })).toMatchObject({ text: 'No app is connected yet.', detail: '3 events saved here, but there was nowhere to send them.' });
+    expect(say({ unsent: 3 }).detail).toContain('3 earlier events arrived before any app was connected and went nowhere.');
+  });
+
   test('invites a first event into an empty store', () => {
     expect(say({ events: 0, eventsToday: 0 }).tone).toBe('empty');
   });
 });
 
 test('the next try is never a countdown that has passed', () => {
-  expect(nextTryText({ nextTry: ago(-8), sending: 0 }, at)).toBe('Next try in 8 seconds.');
-  expect(nextTryText({ nextTry: ago(5), sending: 0 }, at)).toBe('Sending now.');
-  expect(nextTryText({ nextTry: ago(-60), sending: 1 }, at)).toBe('Sending now.');
+  expect(nextTryText({ nextTry: ago(-8), sending: 0, heldSince: null }, at)).toBe('Next try in 8 seconds.');
+  expect(nextTryText({ nextTry: ago(5), sending: 0, heldSince: null }, at)).toBe('Sending now.');
+  expect(nextTryText({ nextTry: ago(-60), sending: 1, heldSince: null }, at)).toBe('Sending now.');
 });
 
 test('durations read as people say them', () => {

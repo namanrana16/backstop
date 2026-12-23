@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import type { SampleKind } from '@/lib/practice/payloads';
 import type { PracticeMode, SourceKind } from '@/lib/types';
 import type { AppView } from '@/lib/view';
+import { Button } from './Button';
 import { clock, request, useAction } from './live';
 import styles from './Panel.module.css';
 import { useStore } from './Shell';
@@ -31,9 +32,7 @@ export function Panel({ onClose }: { onClose: () => void }) {
             {shown === 'practice' ? 'Use your own script' : 'Back to practice'}
           </button>
         )}
-        <button className="button" onClick={onClose}>
-          Close
-        </button>
+        <Button onClick={onClose}>Close</Button>
       </div>
       <div className={styles.body}>{shown === 'practice' ? <Practice /> : <Connect />}</div>
     </aside>
@@ -58,6 +57,8 @@ interface Burst {
 function Practice() {
   const { api, now, refresh } = useStore();
   const [report, setReport] = useState('');
+  // How many events there were when the burst began, so its progress is counted and not guessed.
+  const [before, setBefore] = useState(0);
   const post = async <T,>(path: string, body?: unknown) => {
     setReport('');
     const result = await request<T>(`${api}/practice/${path}`, { method: 'POST', body });
@@ -69,10 +70,11 @@ function Practice() {
     await post('outage').finally(() => clearTimeout(start));
   });
   const one = useAction(async (kind: SampleKind) => {
-    const { accepted } = await post<{ accepted: string[] }>('send', { kind });
-    setReport(accepted.length ? 'Sent. We saved it.' : "It wasn't accepted. If the store is full, start over.");
+    const { accepted, refused } = await post<{ accepted: string[]; refused: Record<string, number> }>('send', { kind });
+    setReport(accepted.length ? 'Sent. We saved it.' : `It wasn't saved. ${Object.keys(refused).includes('429') ? 'There is no more room. Try "Start over".' : 'Try again.'}`);
   });
   const burst = useAction(async () => {
+    setBefore(now?.events ?? 0);
     const { sent, accepted, saved, refused } = await post<Burst>('burst');
     const others = Object.entries(refused).map(([status, n]) => `${n} answered ${status}`).join(', ');
     setReport(`${sent} sent, ${accepted} accepted, ${saved} found in the database, ${accepted - saved} missing.${others ? ` ${others}.` : ''}`);
@@ -81,16 +83,15 @@ function Practice() {
     await post('reset');
     setReport('Emptied. The addresses are the same.');
   });
-  const elapsed = useSeconds(outage.busy || burst.busy);
   const busy = outage.busy || burst.busy || one.busy || reset.busy;
   const error = outage.error ?? burst.error ?? one.error ?? reset.error;
 
   return (
     <>
       <section>
-        <button className="button primary" disabled={busy} onClick={outage.run}>
+        <Button primary busy={busy} onClick={outage.run}>
           {outage.busy ? 'Orders app is down' : 'Simulate an outage'}
-        </button>
+        </Button>
         <p className="small">
           Orders app goes down for 20 seconds while 8 events arrive. Then it comes back, and you do nothing.
         </p>
@@ -100,13 +101,13 @@ function Practice() {
         <h3>Send events</h3>
         <div className={styles.row}>
           {SAMPLES.map(({ kind, label }) => (
-            <button key={kind} className="button" disabled={busy} onClick={() => one.run(kind)}>
+            <Button key={kind} busy={busy} onClick={() => one.run(kind)}>
               {label}
-            </button>
+            </Button>
           ))}
-          <button className="button" disabled={busy} onClick={burst.run}>
-            {burst.busy ? `Sending 100: ${Math.min(100, elapsed * 10)} so far` : '100 in 10 seconds'}
-          </button>
+          <Button busy={busy} onClick={burst.run}>
+            {burst.busy ? `Sending 100: ${Math.max(0, (now?.events ?? 0) - before)} saved` : '100 in 10 seconds'}
+          </Button>
         </div>
         <p className="small" role="status">{error ? '' : report}</p>
         {error && <p className="small" role="alert">{error}</p>}
@@ -130,9 +131,9 @@ function Practice() {
       </section>
 
       <section>
-        <button className="button" disabled={busy} onClick={reset.run}>
+        <Button busy={busy} onClick={reset.run}>
           Start over
-        </button>
+        </Button>
         <p className="small">Deletes every event in this practice store.</p>
       </section>
     </>
@@ -142,23 +143,9 @@ function Practice() {
 /** The link is for Slack. Here it would only lead to the page you're on. */
 const withoutLink = (text: string) => text.replace(/\s*https?:\/\/\S+\/w\/\S+$/, '');
 
-function useSeconds(running: boolean): number {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    if (!running) return;
-    const started = Date.now();
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
-    return () => {
-      clearInterval(timer);
-      setSeconds(0);
-    };
-  }, [running]);
-  return seconds;
-}
-
 const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'working', label: 'Working', next: '' },
-  { mode: 'failing', label: 'Failing (503)', next: 'Now send something. We keep trying until you switch it back.' },
+  { mode: 'failing', label: 'Failing (503)', next: 'Now send something. We keep trying until you switch it back, or it recovers by itself after 30 minutes.' },
   { mode: 'slow', label: 'Slow (8 seconds)', next: 'Now send something. It gets there, and the other app doesn’t wait for it.' },
   { mode: 'turning_down', label: 'Turning events down (422)', next: 'Now send something. It will need you, and you can send it again.' },
   { mode: 'refusing', label: 'Refusing (401)', next: 'Now send something. You’ll be told in about 10 seconds.' },
@@ -189,7 +176,6 @@ function Switch({ app, onChange }: { app: AppView; onChange: () => void }) {
             type="radio"
             name={`mode-${app.id}`}
             checked={mode === option.mode}
-            disabled={change.busy}
             onChange={() => change.run(option.mode)}
           />
           {option.label}
@@ -267,9 +253,9 @@ function Copyable({ label, text, hidden }: { label: string; text: string; hidden
   return (
     <div className={styles.copyable}>
       <code>{hidden ? `${text.slice(0, 9)}…` : text}</code>
-      <button className="button" onClick={copy.run} aria-label={`Copy ${label}`}>
+      <Button onClick={copy.run} aria-label={copied ? `Copied ${label}` : `Copy ${label}`}>
         {copied ? 'Copied' : 'Copy'}
-      </button>
+      </Button>
       {copy.error && <p className="small" role="alert">{copy.error}</p>}
     </div>
   );

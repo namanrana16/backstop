@@ -66,13 +66,16 @@ export async function followUp(db: Db, workspaceId: string, limit = 100): Promis
   };
 }
 
-const STATE_WORDS: Record<Person['state'], string> = { needs_you: 'needs you', trying: 'still trying', accepted: 'accepted late' };
+const STATE_WORDS: Record<Person['state'], string> = { needs_you: 'turned down', trying: 'still trying', accepted: 'accepted late' };
+
+const stateWords = (person: Person) =>
+  person.state === 'needs_you' && person.status ? `turned down, ${person.status}` : STATE_WORDS[person.state];
 
 /** Plain text for an email or a spreadsheet: one person a line, columns split by tabs. */
 export function asText(people: Person[]): string {
   return people
     .filter((person) => person.state !== 'accepted')
-    .map((person) => [person.name ?? '', person.email, person.orders.join(', '), STATE_WORDS[person.state]].map(safeCell).join('\t'))
+    .map((person) => [person.name ?? '', person.email, person.orders.join(', '), stateWords(person)].map(safeCell).join('\t'))
     .join('\n');
 }
 

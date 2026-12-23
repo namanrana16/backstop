@@ -93,8 +93,7 @@ create table deliveries (
   unique (event_id, app_id)
 );
 create index deliveries_open on deliveries (app_id, next_try_at) where state in ('waiting', 'sending');
-create index deliveries_needs_you on deliveries (app_id) where state = 'needs_you';
-create index deliveries_late on deliveries (app_id, accepted_at) where state = 'accepted';
+create index deliveries_settled on deliveries (app_id, state, accepted_at);
 
 create table attempts (
   id             uuid primary key default gen_random_uuid(),
@@ -141,5 +140,5 @@ create index on inbox_messages (workspace_id, received_at desc);
 create table worker_status (
   only_row       boolean primary key default true check (only_row),
   seen_at        timestamptz not null,
-  database_bytes bigint not null default 0
+  practice_bytes bigint not null default 0
 );

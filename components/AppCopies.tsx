@@ -4,12 +4,16 @@ import Link from 'next/link';
 import { count, nextTryText, statusText } from '@/lib/sentence';
 import type { AppView } from '@/lib/view';
 import styles from './AppCopies.module.css';
+import { Button } from './Button';
 import { request, useAction } from './live';
 import { Mark } from './Mark';
 import { useStore } from './Shell';
 
-/** One coloured copy per app, with its state and the one thing you can do about it. */
-export function AppCopies({ apps, at }: { apps: AppView[]; at: string }) {
+/**
+ * One coloured copy per app, with its state and the one thing you can do about it.
+ * `handled` is an app whose button is already at the top of the page.
+ */
+export function AppCopies({ apps, at, handled }: { apps: AppView[]; at: string; handled?: string }) {
   return (
     <section aria-labelledby="apps">
       <h2 id="apps" className="visuallyHidden">
@@ -17,14 +21,14 @@ export function AppCopies({ apps, at }: { apps: AppView[]; at: string }) {
       </h2>
       <ul className={styles.copies}>
         {apps.map((app) => (
-          <Copy key={app.id} app={app} at={at} />
+          <Copy key={app.id} app={app} at={at} canTry={app.id !== handled} />
         ))}
       </ul>
     </section>
   );
 }
 
-function Copy({ app, at }: { app: AppView; at: string }) {
+function Copy({ app, at, canTry }: { app: AppView; at: string; canTry: boolean }) {
   const { api, token, refresh } = useStore();
   const act = useAction(async (action: string) => {
     await request(`${api}/apps/${app.id}/${action}`, { method: 'POST' });
@@ -43,10 +47,10 @@ function Copy({ app, at }: { app: AppView; at: string }) {
             See {app.needsYou === 1 ? 'it' : `all ${app.needsYou}`}
           </Link>
         )}
-        {app.open > 0 && (
-          <button className="button" disabled={act.busy || app.sending > 0} onClick={() => act.run('try-now')}>
+        {app.open > 0 && canTry && (
+          <Button busy={act.busy || app.sending > 0} onClick={() => act.run('try-now')}>
             Try now
-          </button>
+          </Button>
         )}
       </div>
     </li>

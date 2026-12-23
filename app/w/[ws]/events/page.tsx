@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
+import { Button } from '@/components/Button';
 import { clock, request } from '@/components/live';
 import { Mark } from '@/components/Mark';
 import { useStore } from '@/components/Shell';
@@ -92,16 +93,26 @@ function Events() {
       {isLoading && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
       {data && events.length === 0 && <Nothing search={filter.q} filtered={filtered} clear={() => router.replace(`/w/${token}/events`)} />}
       {events.length > 0 && (
-        <ol className={styles.list}>
+        <div className={styles.table}>
+          <div className={`${styles.row} ${styles.names}`} aria-hidden="true">
+            <span>Arrived</span>
+            <span>Event</span>
+            <span>Customer</span>
+            <span className={styles.copies}>
+              {now?.apps.map((app) => <span key={app.id}>{app.name}</span>)}
+            </span>
+          </div>
+          <ol className={styles.list}>
           {events.map((event) => (
             <Row key={event.id} event={event} href={`/w/${token}/events/${event.id}`} />
           ))}
-        </ol>
+          </ol>
+        </div>
       )}
       {more && (
-        <button className="button" disabled={isValidating && data?.length !== size} onClick={() => setSize(size + 1)}>
+        <Button busy={isValidating && data?.length !== size} onClick={() => setSize(size + 1)}>
           {data?.length !== size ? 'Fetching older events' : 'Show 50 older events'}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -124,24 +135,18 @@ function Search({ value, onChange }: { value: string; onChange: (value: string) 
     }, 250);
     return () => clearTimeout(timer);
   });
+  // Someone pressed "/" on another page.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const typing = event.target instanceof HTMLElement && event.target.closest('input, select, textarea');
-      if (event.key !== '/' || typing || event.metaKey || event.ctrlKey) return;
-      event.preventDefault();
-      input.current?.focus();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    if (window.location.hash === '#search') input.current?.focus();
   }, []);
   return (
     <label className={styles.search}>
-      <span>Customer, order or event id</span>
+      <span>Search by customer, order or event id</span>
       <input
         ref={input}
+        id="search"
         type="search"
         value={text}
-        placeholder="Kavya, #1042"
         autoComplete="off"
         aria-keyshortcuts="/"
         onChange={(event) => setText(event.target.value)}
@@ -187,7 +192,7 @@ function Row({ event, href }: { event: EventRow; href: string }) {
       <ul className={styles.copies}>
         {event.deliveries.map((delivery) => (
           <li key={delivery.appId} data-colour={delivery.colour}>
-            <span className="visuallyHidden">{delivery.app}: </span>
+            <span className={styles.appName}>{delivery.app}</span>
             <Mark state={delivery.state} late={delivery.delayed} />
           </li>
         ))}

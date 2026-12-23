@@ -52,6 +52,13 @@ const them = (n: number) => (n === 1 ? 'It' : 'They');
 /** The first line that is true, in the order of the table in section 4. */
 export function describe(view: NowView, clock: (iso: string) => string): Sentence {
   const { apps, at } = view;
+  if (!apps.length) {
+    return {
+      tone: 'empty',
+      text: 'No app is connected yet.',
+      detail: view.events ? `${count(view.events, 'event')} saved here, but there was nowhere to send ${view.events === 1 ? 'it' : 'them'}.` : 'Add one with the operator command in the README.',
+    };
+  }
   if (!view.workerSeenAt || secondsBetween(view.workerSeenAt, at) > WORKER_MISSING_SECONDS) {
     return {
       tone: 'paused',
@@ -125,7 +132,7 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     return {
       tone: 'waiting',
       text: `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`,
-      detail: `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything.${held.length > 1 ? ` ${count(held.length - 1, 'other app')} is waiting too.` : ''}`,
+      detail: `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything. ${nextTryText(app, at)}${held.length > 1 ? ` ${count(held.length - 1, 'other app')} is waiting too.` : ''}`,
       appId: app.id,
     };
   }
@@ -160,16 +167,17 @@ export function describe(view: NowView, clock: (iso: string) => string): Sentenc
     tone: 'calm',
     text: 'All quiet.',
     detail: view.eventsToday
-      ? `${count(view.eventsToday, 'event')} in the last 24 hours, all accepted.`
+      ? `${count(view.eventsToday, 'event')} in the last 24 hours, all accepted.${view.unsent ? ` ${count(view.unsent, 'earlier event')} arrived before any app was connected and went nowhere.` : ''}`
       : 'No events in the last 24 hours. Everything before that was accepted.',
   };
 }
 
 /** "Next try in 8 seconds", or that one is happening now. Never a countdown that has passed. */
-export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending'>, at: string): string {
-  if (!app.nextTry || app.sending > 0) return 'Sending now.';
+export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending' | 'heldSince'>, at: string): string {
+  const [now, next] = app.heldSince ? ['Checking it now.', 'Next check in'] : ['Sending now.', 'Next try in'];
+  if (!app.nextTry || app.sending > 0) return now;
   const seconds = secondsBetween(at, app.nextTry);
-  return seconds < 1 ? 'Sending now.' : `Next try in ${duration(seconds)}.`;
+  return seconds < 1 ? now : `${next} ${duration(seconds)}.`;
 }
 
 /** The text sent to Riya's message address. It has to make sense on its own, in a phone notification. */
@@ -187,7 +195,7 @@ export function alertMessage(message: { kind: AlertKind; closing: boolean; about
         : `${about} turned down ${count(n, 'event')} with ${status}. Fix the cause, then send ${them} again.`;
     case 'overdue':
       return closing
-        ? `${about} has taken everything that was overdue.`
+        ? `Nothing is overdue for ${about} any more.`
         : `${about} hasn't taken some events for over 30 minutes. ${count(n, 'event')} safe here.`;
     case 'signatures':
       return closing

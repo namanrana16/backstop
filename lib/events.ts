@@ -1,9 +1,9 @@
 import type pg from 'pg';
 import type { DeliveryState } from './types';
-import type { EventRow, EventView } from './view';
+import type { AttemptView, EventRow, EventView } from './view';
 
 export const PAGE_SIZE = 50;
-const RESPONSE_SHOWN = 2048;
+const ATTEMPTS_SHOWN = 100;
 
 export interface EventFilter {
   app?: string;
@@ -58,7 +58,9 @@ const toRow = (row: Raw): EventRow => ({
 
 export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: string): Promise<EventView | undefined> {
   const { rows } = await pool.query(
-    `select e.*, s.kind as source, now() as at from events e join sources s on s.id = e.source_id where e.id = $1 and e.workspace_id = $2`,
+    `select e.id, e.type, e.received_at, e.customer_name, e.customer_email, e.order_ref, e.size, e.repeat_count, e.headers,
+            s.kind as source, now() as at
+     from events e join sources s on s.id = e.source_id where e.id = $1 and e.workspace_id = $2`,
     [eventId, workspaceId],
   );
   const event = rows[0];
@@ -71,7 +73,11 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
     [eventId],
   );
   const { rows: attempts } = await pool.query(
-    `select t.* from attempts t join deliveries d on d.id = t.delivery_id where d.event_id = $1 order by t.number`, [eventId]);
+    `select t.* from deliveries d
+     cross join lateral (select *, count(*) over ()::int as tries from attempts where delivery_id = d.id order by number desc limit $2) t
+     where d.event_id = $1 order by t.number`,
+    [eventId, ATTEMPTS_SHOWN],
+  );
 
   return {
     ...toRow(event),
@@ -79,7 +85,6 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
     size: event.size,
     repeats: event.repeat_count,
     headers: event.headers,
-    body: event.body.toString('utf8'),
     deliveries: deliveries.map((delivery: Raw) => ({
       id: delivery.id,
       appId: delivery.app_id,
@@ -90,19 +95,26 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
       acceptedAt: delivery.accepted_at?.toISOString() ?? null,
       lastTriedAt: delivery.last_tried_at,
       held: delivery.held_at !== null,
-      attempts: attempts
-        .filter((attempt: Raw) => attempt.delivery_id === delivery.id)
-        .map((attempt: Raw) => ({
-          number: attempt.number,
-          kind: attempt.kind,
-          startedAt: attempt.started_at.toISOString(),
-          finishedAt: attempt.finished_at?.toISOString() ?? null,
-          durationMs: attempt.duration_ms,
-          status: attempt.status,
-          result: attempt.result,
-          error: attempt.error,
-          response: attempt.response_start?.subarray(0, RESPONSE_SHOWN).toString('utf8').replaceAll('\0', '') ?? '',
-        })),
+      tries: attempts.find((attempt: Raw) => attempt.delivery_id === delivery.id)?.tries ?? 0,
+      attempts: attempts.filter((attempt: Raw) => attempt.delivery_id === delivery.id).map(toAttempt),
     })),
   };
+}
+
+const toAttempt = (attempt: Raw): AttemptView => ({
+  number: attempt.number,
+  kind: attempt.kind,
+  startedAt: attempt.started_at.toISOString(),
+  finishedAt: attempt.finished_at?.toISOString() ?? null,
+  durationMs: attempt.duration_ms,
+  status: attempt.status,
+  result: attempt.result,
+  error: attempt.error,
+  response: attempt.response_start?.toString('utf8').replaceAll('\0', '') ?? '',
+});
+
+/** The bytes exactly as the sender sent them. Up to 4 MB, so never part of what a page keeps asking for. */
+export async function readBody(pool: pg.Pool, workspaceId: string, eventId: string): Promise<Buffer | undefined> {
+  const { rows } = await pool.query<{ body: Buffer }>(`select body from events where id = $1 and workspace_id = $2`, [eventId, workspaceId]);
+  return rows[0]?.body;
 }

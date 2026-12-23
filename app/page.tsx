@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { Button } from '@/components/Button';
 import { request, useAction } from '@/components/live';
 import { Stamp } from '@/components/Mark';
 import styles from './page.module.css';
@@ -23,11 +24,11 @@ export default function Front() {
           Backstop takes the webhooks Stripe, Shopify and GitHub send you, keeps each one until your apps have it, and tells you
           which customers to write to.
         </p>
-        <button className="button primary" onClick={open.run} disabled={open.busy}>
+        <Button primary busy={open.busy} onClick={open.run}>
           {open.busy ? 'Opening your store' : 'Open a practice store'}
-        </button>
+        </Button>
         <p className="quiet small" role={open.error ? 'alert' : undefined}>
-          {open.error ?? 'No account, no server. Everyone in it is made up.'}
+          {open.error ?? 'No account needed. The customers in it are made up.'}
         </p>
       </div>
 

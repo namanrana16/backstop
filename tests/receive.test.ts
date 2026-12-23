@@ -331,16 +331,16 @@ describe('limits', () => {
     expect(await count(pool, 'events')).toBe(status === 200 ? 1 : 0);
   });
 
-  test.each([[390_000_000, 200], [450_000_000, 429]])('with the database at %i bytes a practice workspace answers %i', async (bytes, status) => {
+  test.each([[310_000_000, 200], [320_000_000, 429]])('with %i bytes in all practice stores together, one answers %i', async (bytes, status) => {
     const store = await createStore(pool);
-    await pool.query('insert into worker_status (seen_at, database_bytes) values (now(), $1)', [bytes]);
+    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), $1)', [bytes]);
     expect((await custom(store)).status).toBe(status);
   });
 
   test("an operator's workspace has neither limit", async () => {
     const store = await createStore(pool);
     await pool.query('update workspaces set practice = false, used_events = 9000, used_bytes = 200000000');
-    await pool.query('insert into worker_status (seen_at, database_bytes) values (now(), 450000000)');
+    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), 450000000)');
     expect((await custom(store)).status).toBe(200);
   });
 });

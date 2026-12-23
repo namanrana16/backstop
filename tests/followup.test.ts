@@ -110,5 +110,5 @@ test('another store never shows up', async () => {
 
 test('the copied text holds only people still outstanding, and no spreadsheet formulas', () => {
   const person = { email: 'a@example.com', name: '=HYPERLINK("x")', orders: ['#1', '#2'], status: 422, acceptedAt: null, app: 'Orders app', events: 1 };
-  expect(asText([{ ...person, state: 'needs_you' }, { ...person, state: 'accepted' }])).toBe(`'=HYPERLINK("x")\ta@example.com\t#1, #2\tneeds you`);
+  expect(asText([{ ...person, state: 'needs_you' }, { ...person, state: 'accepted' }])).toBe(`'=HYPERLINK("x")\ta@example.com\t#1, #2\tturned down, 422`);
 });

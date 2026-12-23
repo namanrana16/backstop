@@ -129,7 +129,8 @@ pre {
   translate: 0 1px;
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
   cursor: default;
   color: var(--quiet);
   border-style: dashed;
@@ -147,7 +148,8 @@ pre {
   background: #2b3b36;
 }
 
-.primary:disabled {
+.primary:disabled,
+.primary[aria-disabled='true'] {
   color: var(--quiet);
   border-color: var(--line);
   background: transparent;

@@ -38,11 +38,6 @@
   font-size: var(--text);
 }
 
-.search input::placeholder {
-  color: var(--quiet);
-  opacity: 1;
-}
-
 .states {
   display: flex;
   margin: 0;
@@ -85,6 +80,10 @@
   outline-offset: 2px;
 }
 
+.table {
+  width: 100%;
+}
+
 .list,
 .blank {
   width: 100%;
@@ -101,6 +100,28 @@
   min-height: 3.5rem;
   padding: 0.375rem 0 0.375rem 1rem;
   border-bottom: 1px solid var(--rule);
+}
+
+.row.names {
+  min-height: 2rem;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-size: var(--text-s);
+}
+
+.names .copies span {
+  align-self: center;
+  padding: 0 0.75rem;
+}
+
+/* The heading above the column already says it. A phone has no room for headings. */
+.appName {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .row:hover {
@@ -179,6 +200,18 @@
 }
 
 @media (max-width: 48rem) {
+  .row.names {
+    display: none;
+  }
+
+  .appName {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: var(--quiet);
+  }
+
   .states {
     width: 100%;
     overflow-x: auto;
@@ -227,7 +260,11 @@
   }
 
   .copies li {
-    min-height: 2rem;
+    display: grid;
+    align-content: center;
+    min-height: 3.25rem;
+    padding: 0.25rem 0.875rem;
+    line-height: 1.35;
   }
 
   .copies li:first-child {

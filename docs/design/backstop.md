@@ -74,7 +74,7 @@ Two screens, an event page and one panel.
 
 **Events.** Newest first, 50 at a time. Filter by app and state. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name.
 
-**Event.** A readable summary, one timeline per app with every attempt, the payload (collapsed, with size, copy and wrap), the headers. "Send again" per app.
+**Event.** A readable summary, one timeline per app with the last 100 attempts and a count of all, the payload (fetched only when opened, with size, copy and wrap), the headers. "Send again" per app.
 
 **Practice panel.** Reachable from every screen. A side panel on a laptop; a half-height sheet on a phone, so the sentence stays visible and is seen to change. Its second page, "Use your own script", holds the receiving addresses, a `curl` example, and how an app should check signatures and ignore repeats.
 
@@ -162,7 +162,7 @@ After a failure wait 5 s, 15 s, 30 s, then 60 s between tries until it has waite
 | Signatures | A source refused a signature in the last 24 hours, and has had no good request since | A good request arrives, or 24 hours pass |
 | Too large | A source refused a request for its size in the last 24 hours | 24 hours pass. A later good request doesn't bring the lost one back |
 
-Each card says what we know, what to do, and has the button for it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message is tried again every minute for an hour and never holds up deliveries. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
+Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message is tried again every minute for an hour and never holds up deliveries. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
 
 A hold is recorded in the same table so the page can say "down from 02:14 to 02:34", but a hold alone asks nothing of her: `held` rows make no card and send no message.
 
@@ -203,7 +203,7 @@ The first page has one button, "Open a practice store". It creates a workspace a
 | Orders app / Analytics app | Working · Failing (503) · Slow (8 s, then accepts) · Turning events down (422) · Refusing (401) |
 | Start over | Empties the workspace |
 
-Under the switches, say what will happen: "Now send something. We'll keep trying until you switch it back." For 422: "Now send something. It will need you, and you can send it again."
+Under the switches, say what will happen: "Now send something. We keep trying until you switch it back, or it recovers by itself after 30 minutes." For 422: "Now send something. It will need you, and you can send it again."
 
 A mode ends by itself 30 minutes after it was set, so nothing keeps failing after a visitor leaves. Samples are real signed requests to the same public addresses real senders use. The Custom source takes any JSON without a signature. All names are made up.
 
@@ -296,11 +296,11 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
 | `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
-| `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Partial index (app_id) where state is `needs_you` |
+| `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Index (app_id, state, accepted_at) |
 | `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
 | `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at, close_sent_at, next_send_at, send_error. Partial unique index: one open per app and kind, and per source and kind |
 | `inbox_messages` | id, workspace_id, text, received_at. The practice inbox |
-| `worker_status` | one row: seen_at, database_bytes |
+| `worker_status` | one row: seen_at, practice_bytes |
 
 `tries` counts failures since the last hold ended or the event was sent again, and only sets the next wait. `delayed` never goes back to false, so a late event can be recognised the next morning. `queued_at` is when the event arrived or was last sent again. Every "how long has it waited" rule (the 60 s, the 30 minutes, the waits in 5.2) counts from it, so sending an old event again doesn't raise an alarm at once.
 
@@ -316,7 +316,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 
 Keep only useful headers: content type, user agent, and the sender's own. Never cookies or authorization.
 
-A practice workspace takes 5,000 events or 100 MB, then answers 429 with a plain reason. All practice workspaces answer 429 once `database_bytes` passes 400 MB, which leaves room to finish what was accepted. An operator's workspace has neither limit and is never deleted.
+A practice workspace takes 5,000 events or 100 MB, then answers 429 with a plain reason. All of them answer 429 once they hold 300 MB together, which leaves room to finish what was accepted. (Not the size of the database: that doesn't shrink when events are deleted, so four full stores could have blocked everyone for good.) At most 500 practice stores open an hour. An operator's workspace has neither limit and is never deleted.
 
 | Sender | Header | Check |
 |---|---|---|
@@ -338,7 +338,7 @@ Type is the body's `type` for Stripe, `X-Shopify-Topic`, `X-GitHub-Event`, and `
 
 One process, one loop, once a second:
 
-1. Update the heartbeat. Once a minute also record the database size.
+1. Update the heartbeat. Once a minute also add up what the practice workspaces hold.
 2. Ask in one query which apps have work: not held, with a due delivery (waiting and due, or sending with an expired lease); or held, with `next_probe_at` passed. Skip apps inside `resume_after`.
 3. Start a turn for each, without waiting for the others. An app whose last turn is still running is skipped.
 4. Close turned-down alerts with nothing left behind them. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes.

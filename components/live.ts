@@ -35,7 +35,12 @@ export function useLive<T extends { at: string }>(path: string) {
   return { data: data && at ? { ...data, at } : data, error, isLoading, refresh: () => mutate() };
 }
 
-/** Moves forward between answers. Stands still when we can't reach the server: we don't know what happened since. */
+const LONGEST_GUESS_MS = 5_000;
+
+/**
+ * Moves forward between answers, but never far. In a hidden tab, or when the server is out of reach,
+ * we don't know what happened since, and must not claim that anything is late.
+ */
 function useServerTime(at: string | undefined, frozen: boolean): string | undefined {
   const [received, setReceived] = useState({ at, when: 0 });
   const [now, setNow] = useState(0);
@@ -45,7 +50,7 @@ function useServerTime(at: string | undefined, frozen: boolean): string | undefi
     return () => clearInterval(timer);
   }, []);
   if (!at || frozen) return at;
-  return new Date(Date.parse(at) + Math.max(0, now - received.when)).toISOString();
+  return new Date(Date.parse(at) + Math.min(LONGEST_GUESS_MS, Math.max(0, now - received.when))).toISOString();
 }
 
 /** Runs one action at a time, and holds its error until the next try. */

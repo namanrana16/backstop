@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import useSWR from 'swr';
+import { Button } from '@/components/Button';
 import { clock, request, useAction, useLive } from '@/components/live';
 import { Mark, Stamp } from '@/components/Mark';
 import { useStore } from '@/components/Shell';
@@ -60,7 +62,7 @@ export default function EventPage() {
       <details className={styles.details}>
         <summary>Headers and ids</summary>
         <dl className={styles.headers}>
-          {Object.entries({ 'webhook-id': event.id, type: event.type, ...event.headers }).map(([name, value]) => (
+          {Object.entries({ ...event.headers, type: event.type, 'our webhook-id': event.id }).map(([name, value]) => (
             <div key={name}>
               <dt>{name}</dt>
               <dd>{value}</dd>
@@ -89,30 +91,29 @@ function Copy({ delivery, at, refresh }: { delivery: DeliveryView; at: string; r
       </div>
       {delivery.state === 'waiting' && (
         <p>
-          {delivery.held && 'On hold until the app answers. '}
-          {delivery.held ? nextTryText({ nextTry: delivery.nextTry, sending: 0 }, at).replace('Next try', 'Next check') : nextTryText({ nextTry: delivery.nextTry, sending: 0 }, at)}
+          {delivery.held
+            ? `${delivery.app} is on hold, so this waits its turn. ${nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: 'held' }, at)}`
+            : nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: null }, at)}
         </p>
       )}
-      <Timeline attempts={delivery.attempts} />
+      <Timeline attempts={delivery.attempts} total={delivery.tries} />
       {delivery.state === 'needs_you' && (
-        <button className="button primary" disabled={send.busy} onClick={send.run}>
+        <Button primary busy={send.busy} onClick={send.run}>
           Send it again
-        </button>
+        </Button>
       )}
       {accepted && !asking && (
-        <button className="button" disabled={send.busy} onClick={() => setAsking(true)}>
+        <Button busy={send.busy} onClick={() => setAsking(true)}>
           Send again
-        </button>
+        </Button>
       )}
       {accepted && asking && (
         <div className={styles.ask} role="group" aria-label="Send again?">
           <p>{delivery.app} already accepted this. It may act on it twice.</p>
-          <button className="button primary" autoFocus onClick={send.run}>
+          <Button primary autoFocus onClick={send.run}>
             Send it anyway
-          </button>
-          <button className="button" onClick={() => setAsking(false)}>
-            Leave it
-          </button>
+          </Button>
+          <Button onClick={() => setAsking(false)}>Leave it</Button>
         </div>
       )}
       {send.error && <p role="alert">{send.error}</p>}
@@ -122,16 +123,20 @@ function Copy({ delivery, at, refresh }: { delivery: DeliveryView; at: string; r
 
 const SHOWN = 5;
 
-function Timeline({ attempts }: { attempts: AttemptView[] }) {
+/** `total` can be more than we fetched: an app that is down for a day is tried over a thousand times. */
+function Timeline({ attempts, total }: { attempts: AttemptView[]; total: number }) {
   const [all, setAll] = useState(false);
   const hidden = all ? 0 : Math.max(0, attempts.length - SHOWN);
   if (!attempts.length) return <p>Not tried yet.</p>;
   return (
-    <ol className={styles.timeline} start={hidden + 1}>
+    <ol className={styles.timeline}>
+      {all && total > attempts.length && (
+        <li className={styles.hidden}>Tried {total.toLocaleString('en')} times. These are the last {attempts.length}.</li>
+      )}
       {hidden > 0 && (
         <li className={styles.hidden}>
           <button className={styles.showAll} onClick={() => setAll(true)}>
-            Show {count(hidden, 'earlier try', 'earlier tries')}
+            Show {count(total - SHOWN, 'earlier try', 'earlier tries')}
           </button>
         </li>
       )}
@@ -168,29 +173,53 @@ function how({ kind, durationMs, result }: AttemptView): string {
   return `${KINDS[kind]}${durationMs === null ? '' : `, ${milliseconds(durationMs)}`}${meaning}`;
 }
 
+const PRETTY_LIMIT = 300_000;
+
 function Payload({ event }: { event: EventView }) {
+  const { api } = useStore();
+  const [open, setOpen] = useState(false);
   const [wrap, setWrap] = useState(true);
   const [copied, setCopied] = useState(false);
+  // Up to 4 MB, and it never changes: fetched once, and only if someone looks.
+  const { data: body, error } = useSWR<string, Error>(open ? `${api}/events/${event.id}/body` : null, fetchText, { revalidateOnFocus: false, revalidateIfStale: false });
+  const shown = useMemo(() => (body === undefined ? '' : pretty(body)), [body]);
   const copy = useAction(async () => {
-    await navigator.clipboard.writeText(event.body).catch(() => {
+    await navigator.clipboard.writeText(body ?? '').catch(() => {
       throw new Error("Your browser didn't allow copying.");
     });
     setCopied(true);
     setTimeout(() => setCopied(false), 2_000);
   });
   return (
-    <details className={styles.details}>
-      <summary>What {SOURCE_NAMES[event.source]} sent, {bytes(event.size)}</summary>
-      <div className={styles.tools}>
-        <button className="button" onClick={copy.run}>{copied ? 'Copied' : 'Copy the original'}</button>
-        <label>
-          <input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Wrap long lines
-        </label>
-        {copy.error && <p role="alert">{copy.error}</p>}
-      </div>
-      <pre className={wrap ? styles.wrapped : undefined} tabIndex={0} aria-label="Payload">{pretty(event.body)}</pre>
+    <details className={styles.details} onToggle={(toggle) => setOpen(toggle.currentTarget.open)}>
+      <summary>
+        What {SOURCE_NAMES[event.source]} sent, {bytes(event.size)}
+      </summary>
+      {error && <p role="alert">{error.message}</p>}
+      {body === undefined && !error && <p aria-busy="true">Fetching it.</p>}
+      {body !== undefined && (
+        <>
+          <div className={styles.tools}>
+            <Button onClick={copy.run}>{copied ? 'Copied' : 'Copy the original'}</Button>
+            <label>
+              <input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Wrap long lines
+            </label>
+            {copy.error && <p role="alert">{copy.error}</p>}
+          </div>
+          <pre className={wrap ? styles.wrapped : undefined} tabIndex={0} aria-label="Payload">
+            {shown.slice(0, PRETTY_LIMIT)}
+          </pre>
+          {shown.length > PRETTY_LIMIT && <p>That is the start. &ldquo;Copy the original&rdquo; gives you all of it.</p>}
+        </>
+      )}
     </details>
   );
+}
+
+async function fetchText(path: string): Promise<string> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error("We couldn't fetch this. Close it and open it again.");
+  return response.text();
 }
 
 function pretty(body: string): string {

@@ -21,7 +21,8 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
   const [totals, apps, alerts, people, inbox] = await Promise.all([
     pool.query(
       `select now() as at, (select seen_at from worker_status) as worker,
-              count(*)::int as events, count(*) filter (where received_at > now() - interval '24 hours')::int as today
+              count(*)::int as events, count(*) filter (where received_at > now() - interval '24 hours')::int as today,
+              count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent
        from events where workspace_id = $1`,
       [workspace.id],
     ),
@@ -30,7 +31,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     followUp(pool, workspace.id),
     pool.query(`select id, text, received_at from inbox_messages where workspace_id = $1 order by received_at desc limit 20`, [workspace.id]),
   ]);
-  const { at, worker, events, today } = totals.rows[0];
+  const { at, worker, events, today, unsent } = totals.rows[0];
   return {
     at: at.toISOString(),
     name: workspace.name,
@@ -41,6 +42,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     followUp: people,
     events,
     eventsToday: today,
+    unsent,
     inbox: inbox.rows.map((row) => ({ id: row.id, text: row.text, receivedAt: row.received_at.toISOString() })),
   };
 }
@@ -91,7 +93,10 @@ async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertVie
             coalesce(a.name, s.name) as about,
             case al.kind when 'signatures' then s.bad_signatures when 'too_large' then s.too_large
               when 'turned_down' then (select count(*) from deliveries d where d.app_id = al.app_id and d.state = 'needs_you')
-              else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending')) end::int as count
+              else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending')) end::int as count,
+            case when al.kind = 'turned_down' then (
+              select t.response_start from deliveries d join attempts t on t.delivery_id = d.id
+              where d.app_id = al.app_id and d.state = 'needs_you' and t.result = 'turned_down' order by t.finished_at desc limit 1) end as said
      from alerts al join workspaces w on w.id = al.workspace_id left join apps a on a.id = al.app_id left join sources s on s.id = al.source_id
      where al.workspace_id = $1 and al.closed_at is null and al.kind <> 'held' order by al.opened_at`,
     [workspace.id],
@@ -104,8 +109,27 @@ async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertVie
     status: row.last_status,
     count: row.count,
     openedAt: row.opened_at.toISOString(),
+    said: row.said ? spokenWords(row.said) : null,
     message: messageState(row, workspace.practice),
   }));
+}
+
+const SAID_LENGTH = 200;
+
+/** The app's own explanation, taken out of its JSON if it sent some. */
+function spokenWords(response: Buffer): string | null {
+  const text = response.toString('utf8').replaceAll('\0', '').trim();
+  let words: unknown = text;
+  try {
+    const body = JSON.parse(text);
+    words = body?.message ?? body?.error?.message ?? body?.error ?? body?.detail ?? text;
+  } catch {
+    // Not JSON, or cut off. The text itself will do.
+  }
+  const said = typeof words === 'string' ? words : text;
+  // A web page is not an explanation.
+  if (!said || said.startsWith('<')) return null;
+  return said.length > SAID_LENGTH ? `${said.slice(0, SAID_LENGTH)}…` : said;
 }
 
 function messageState(row: { open_sent_at: Date | null; send_error: string | null; alert_url: string | null }, practice: boolean): AlertView['message'] {
