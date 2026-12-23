@@ -66,7 +66,8 @@ async function checkDatabase(name, connectionString) {
   let client;
   try {
     const { default: pg } = await import('pg');
-    client = new pg.Client({ connectionString, connectionTimeoutMillis: 8000 });
+    const { connectionOptions } = await import('../lib/connection.mjs');
+    client = new pg.Client({ ...connectionOptions(connectionString), connectionTimeoutMillis: 8000 });
     await client.connect();
     const start = performance.now();
     const { rows } = await client.query("select current_setting('server_version_num')::int as version");

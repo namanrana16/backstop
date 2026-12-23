@@ -7,12 +7,13 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { connectionOptions } from '../lib/connection.mjs';
 
 const MIGRATIONS = fileURLToPath(new URL('../migrations/', import.meta.url));
 const LOCK = 727_001; // any fixed number: stops two people migrating at once
 
 export async function migrate(connectionString, dir = MIGRATIONS) {
-  const client = new pg.Client({ connectionString });
+  const client = new pg.Client(connectionOptions(connectionString));
   await client.connect();
   const applied = [];
   try {
