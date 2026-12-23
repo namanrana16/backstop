@@ -50,7 +50,7 @@ Written by Claude as a log. Check it against the session before using any of it,
 - **A first-time user** (Haiku, told only "you are Riya") got everything done with a mouse and on a phone, but not with a keyboard: buttons lost focus after each press. It also said that "Fix the cause" is useless without the cause. The page now shows the app's own reason.
 - What changed on screen from the first version (screenshots in `docs/screens/`): "down from 20:29 to 20:29" became "down for 20 seconds"; "3 customers still need help" became "are still waiting", because it contradicted "you don't need to do anything"; a second "Try now" button went; the events list got column headings.
 - A load script that reported success when every event had been refused. Found by accident, by pointing it at the wrong address.
-- **A real 20-minute outage**, on the build machine, no browser open: Orders app answered 503 from 20:59:42 to 21:19:44 while 40 events arrived. Analytics app got all 40 as they came. Orders app got all 40 within 42 seconds of coming back, with no clicks. No message was sent, on purpose: the first one goes out after 30 minutes. Not yet repeated on the live hosts.
+- **A real 20-minute outage**, on the build machine, no browser open: Orders app answered 503 from 20:59:42 to 21:19:44 while 40 events arrived. Analytics app got all 40 as they came. Orders app got all 40 within 42 seconds of coming back, with no clicks. No message was sent, on purpose: the first one goes out after 30 minutes.
 
 ## The night of 24 December: Astra, then Claude
 
@@ -64,6 +64,17 @@ Written by Claude as a log. Check it against the session before using any of it,
   - Payloads were shown as one long line, to protect long numbers. Now they are laid out and the numbers are still exact.
   - A refused extra copy turned the headline red with no way to clear it.
 - Claude's first version of that layout code was so slow on 4 MB that the tests hung. The test for it was the only reason anyone noticed.
+
+### Live, 24 December, 03:25 to 04:10
+
+Site on Vercel, database on Supabase, worker on Railway, all in Singapore. Naman made the accounts and entered the database addresses; Claude did the rest through the connectors. Checked in a real browser, with the counts read from the database:
+
+- 100 events in 10 s: 100 saved, both apps had each one within 2.2 s.
+- Orders app turned down 100, then was fixed. One sent again, then "Send all 99" double-clicked: each resent once, Analytics app got nothing extra, one message and one all-clear.
+- **A real 20-minute outage with the tab closed.** 100 events held. The worker was redeployed in the middle of it. Orders app came back at 03:52:08; all 100 were delivered within 27 s, each once. Analytics app had its 100 within 2.4 s of their arrival. To end on time without a browser, the pretend app's recovery time was set in the database.
+- "Simulate an outage" healed with no clicks. A 401 was on the page about 6 s after the event arrived.
+- First deploy failed: the database address had been saved empty. The worker said so in one line.
+- **Not checked live:** 100 at exactly the same moment, a phone, a real Stripe, Shopify or GitHub account.
 
 ## Still needed from you
 

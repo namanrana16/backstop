@@ -268,7 +268,7 @@ Receiving never depends on the worker. If the worker is off, events are saved an
 |---|---|---|
 | Pages, API, receiving, practice apps | Vercel Hobby | No sleep. Bodies up to 4.5 MB, functions up to 300 s. Its scheduled jobs run once a day, so retries can't live here |
 | Database | Supabase free, as plain Postgres | 500 MB, two projects: live and test. Pauses after a quiet week, which a polling worker prevents. Vercel uses the transaction pooler (port 6543, no named prepared statements); the worker and migrations use the session pooler (5432). Turn off the Data API; we don't use it |
-| Worker | Railway free | $5 of credit a month, no card. Set the start command to `npm run worker`, no build command, and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. Fallback: Hobby at $5 |
+| Worker | Railway free | $5 of credit a month, no card. It builds the `Dockerfile`. The pre-deploy command `node scripts/migrate.mjs` and 15 s of draining are set in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. The trial restarts a crashed service at most 10 times, so the worker waits out database errors instead of exiting. Fallback: Hobby at $5 |
 
 Put all three near each other: each delivery makes several database trips. TypeScript throughout. Runtime dependencies are the ones already in `package.json`. No ORM: SQL is in the open because it is the part worth explaining.
 

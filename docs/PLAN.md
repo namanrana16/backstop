@@ -129,14 +129,14 @@ After slices 5 and 8, run `goldfish-user` against the live address with the goal
 
 - It was built in one claude.ai session on the evening of 23 December, not in Claude Code over four days. So that chat is the main session to submit, and `npm run sessions` will not find it.
 - Then GPT Astra reviewed the running product, found faults in it and fixed them; Claude checked that work and fixed what it found in turn. See [review 06](design/reviews/06-functional-qa.md) and `ai/notes.md`.
-- Everything in section 5 has to be repeated on the live address: speeds and limits there are untested.
+- It has been live since 24 December, 03:30. What was checked there, and what wasn't, is at the end of `ai/notes.md`.
 - You haven't read the code yet, and you will be asked to change it live. Reading it is now the most important job. Start with `lib/engine/policy.ts`, then `lane.ts`, then `receive.ts`.
 
 ## 8. What is left
 
 | When | What | Hours |
 |---|---|---|
-| Thu 24 | Accounts. Deploy all three. Repeat section 5 on the live address | 1.5 |
+| Thu 24 | Done at night: accounts, deploy, most of section 5 live. Left: `node scripts/load.mjs <address> --at-once` from your laptop, and a phone | 0.25 |
 | Fri 25 | Read the engine and its tests. Practise the live changes in [SUBMIT.md](SUBMIT.md), section 7. Change something you disagree with, and commit it | 2 |
 | Sat 26 | A person who hasn't seen it tries it on a laptop and a phone. Fix what stops them. Try Hookdeck and Svix for 20 minutes each | 1.5 |
 | Sun 27 | PRODUCT.md, ARCHITECTURE.md, PROMPTS.md in your own words. Astra reviews the code | 2 |
