@@ -84,6 +84,12 @@ function CopyOutstanding({ outstanding }: { outstanding: number }) {
   );
 }
 
+/** Breaks before the @ when it doesn't fit, not in the middle of a word. */
+function Email({ address }: { address: string }) {
+  const at = address.lastIndexOf('@');
+  return at < 1 ? address : <>{address.slice(0, at)}<wbr />{address.slice(at)}</>;
+}
+
 const ORDERS_SHOWN = 3;
 
 function orders(refs: string[]) {
@@ -97,8 +103,8 @@ function Line({ person }: { person: Person }) {
   return (
     <tr>
       <th scope="row">
-        <Link href={`/w/${token}/events?q=${encodeURIComponent(person.email)}`}>{person.name ?? person.email}</Link>
-        {person.name && <span className="quiet small">{person.email}</span>}
+        <Link href={`/w/${token}/events?q=${encodeURIComponent(person.email)}`}>{person.name ?? <Email address={person.email} />}</Link>
+        {person.name && <span className="quiet small"><Email address={person.email} /></span>}
       </th>
       <td className={styles.orders}>{orders(person.orders)}</td>
       <td className={styles.state}>

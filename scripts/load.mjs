@@ -121,7 +121,7 @@ async function main() {
   const missing = await findMissing(address, accepted);
   printCheck(accepted.length, missing);
   const unanswered = results.some((r) => r.status === null);
-  process.exitCode = missing.length || unanswered ? 1 : 0;
+  process.exitCode = missing.length || unanswered || !accepted.length ? 1 : 0;
 }
 
 main().catch((error) => {

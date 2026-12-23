@@ -12,7 +12,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "worker": "tsx worker/index.ts",
+    "worker": "node --import tsx worker/index.ts",
     "worker:dev": "tsx watch --env-file=.env.local worker/index.ts",
     "migrate": "node scripts/migrate.mjs",
     "operator": "tsx --env-file=.env.local scripts/operator.ts",
