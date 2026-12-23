@@ -50,6 +50,7 @@ Written by Claude as a log. Check it against the session before using any of it,
 - **A first-time user** (Haiku, told only "you are Riya") got everything done with a mouse and on a phone, but not with a keyboard: buttons lost focus after each press. It also said that "Fix the cause" is useless without the cause. The page now shows the app's own reason.
 - What changed on screen from the first version (screenshots in `docs/screens/`): "down from 20:29 to 20:29" became "down for 20 seconds"; "3 customers still need help" became "are still waiting", because it contradicted "you don't need to do anything"; a second "Try now" button went; the events list got column headings.
 - A load script that reported success when every event had been refused. Found by accident, by pointing it at the wrong address.
+- **A real 20-minute outage**, on the build machine, no browser open: Orders app answered 503 from 20:59:42 to 21:19:44 while 40 events arrived. Analytics app got all 40 as they came. Orders app got all 40 within 42 seconds of coming back, with no clicks. No message was sent, on purpose: the first one goes out after 30 minutes. Not yet repeated on the live hosts.
 
 ## Still needed from you
 
