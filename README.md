@@ -1,54 +1,93 @@
 # Backstop
 
-Webhooks from Stripe, Shopify and GitHub, saved before they are acknowledged, delivered to each of your apps, and held safely while an app is down.
+Takes webhooks from Stripe, Shopify and GitHub, saves each one before saying "received", delivers a copy to each of your apps, and holds events safely while an app is down. When something goes wrong it says so in one sentence, and lists the customers to follow up.
 
-**Status: design and tools are ready. There is no application code yet.**
+- **Live:** _not deployed yet_
+- **Video:** _not recorded yet_
+- **Hours spent:** _to fill in_
 
-- Live: _not deployed yet_
-- Video: _not recorded yet_
-- Hours spent: _to fill in_
+No login. "Open a practice store" makes a private one with made-up customers and two pretend apps.
 
-## Setup
+## Try it in two minutes
 
-Needs Node 22.12 or newer, Git, and two empty Postgres 15+ databases (we use two free Supabase projects).
+1. Open a practice store, then **Practice**, then **Simulate an outage**. Orders app goes down for 20 seconds while 8 events arrive. Watch it hold, come back and catch up with no clicks. Analytics app carries on.
+2. Set Orders app to **Turning events down (422)** and send something. Set it back to **Working** and press **Send it again**.
+3. Search **Events** for a customer's name and open one to see every try and every answer.
+
+To use your own script: **Practice**, then **Use your own script**, gives an address that takes any JSON. This sends 100 events to it in 10 seconds and checks that every accepted one was saved:
+
+```
+node scripts/load.mjs <that address>             # or add --at-once
+```
+
+## Run it on your computer
+
+Needs Node 22.12 or newer, Git, and two empty Postgres 15+ databases. We use two free Supabase projects.
 
 ```
 node scripts/setup.mjs     # packages, .env.local, checks
-npm run migrate            # live database
-npm run migrate -- --test  # test database
-npm run dev                # the site
+                           # now fill in .env.local
+npm run migrate            # tables in the live database
+npm run migrate -- --test  # tables in the test database
+npm run dev                # the site, on localhost:3000
 npm run worker:dev         # deliveries, in a second terminal
-npm test
+npm test                   # wipes the test database
 ```
 
-_The site and the worker don't exist yet. Try this from a clean clone before submitting._
+`npm run doctor` says what is missing.
 
-## Environment variables
+### Environment variables
 
 | Name | Used by | Meaning |
 |---|---|---|
-| `DATABASE_URL` | Web app | Postgres, transaction pooler |
-| `DATABASE_URL_DIRECT` | Worker, migrations | Postgres, session pooler |
-| `TEST_DATABASE_URL` | Tests | A separate database that tests may wipe |
-| `PUBLIC_URL` | Web app, worker | Public address of the web app |
+| `DATABASE_URL` | Site | Postgres. On Supabase, the transaction pooler, port 6543 |
+| `DATABASE_URL_DIRECT` | Worker, migrations, operator command | The same database. On Supabase, the session pooler, port 5432 |
+| `TEST_DATABASE_URL` | Tests | A different database, which tests empty |
+| `PUBLIC_URL` | Site, worker | The site's public address, without a slash at the end |
+
+## Deploy it
+
+Keep the three in the same part of the world: every delivery makes several trips to the database.
+
+1. **Supabase:** create the project, turn off the Data API, then run `npm run migrate` from your computer.
+2. **Vercel:** import the repo. Set `DATABASE_URL` and `PUBLIC_URL`, and set the function region near the database.
+3. **Railway:** a new service from the same repo. Start command `node --import tsx worker/index.ts`. Set `DATABASE_URL_DIRECT`, `PUBLIC_URL`, and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` so that a deploy lets running requests finish.
+
+The site says "Deliveries are paused on our side" until the worker is running.
+
+## Use it for a real store
+
+Only whoever runs Backstop can point it at an address, so visitors can't make the server call other people's.
+
+```
+npm run operator -- workspace "Riya's store"
+npm run operator -- source <workspace> stripe "Stripe" --secret whsec_...
+npm run operator -- app <workspace> "Orders app" https://... --customers-notice
+npm run operator -- alerts <workspace> https://hooks.slack.com/...
+```
 
 ## Known problems
 
-_Be honest here. Start with these if they are still true:_
-
-- Bodies over 4 MB are refused. GitHub can send up to 25 MB and doesn't retry, so a very large push would be lost.
-- Backstop can only account for events that reached it.
-- Delivery is at least once and unordered. An app can receive the same event twice.
+- Backstop can only account for events that reached it. Fetching missed ones from Stripe, Shopify and GitHub is the first thing to build next.
+- Bodies over 4 MB are refused, and Riya is told. Over about 4.5 MB the host refuses them first and we never know. GitHub can send up to 25 MB and doesn't retry.
+- Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
+- Every app gets every event. An app that answers 422 to a whole type of event will keep asking for Riya.
+- Anyone with a workspace's address can see everything in it.
+- The connection to the database is encrypted, but the server's certificate isn't checked, because Supabase signs its own.
+- In a workspace with thousands of events, search reads them all.
+- An operator's workspace is never cleaned up.
 
 ## Assumptions
 
-_The brief asks for these where something was unclear._
+- The 20-minute outage in the brief is a short one, which should heal without her.
+- "Failing" can mean two things, and they need different answers: the app is down, so we keep trying; or the app read the event and said no, so we stop and ask.
+- One person per email address.
 
 ## Documents
 
 - [PRODUCT.md](PRODUCT.md): the problem, the choices, what was left out
 - [ARCHITECTURE.md](ARCHITECTURE.md): how an event travels and what happens when things fail
+- [Design specification](docs/design/backstop.md), its [reviews](docs/design/reviews/) and the [simulation](docs/design/simulation/) behind the delivery rules
 - [Final plan](docs/PLAN.md) and [submission checklist](docs/SUBMIT.md)
 - Research: [short version](docs/research/findings.md), [full report](docs/research/full-report.md)
-- [Design specification](docs/design/backstop.md) and its [reviews](docs/design/reviews/)
 - [How AI was used](ai/PROMPTS.md)

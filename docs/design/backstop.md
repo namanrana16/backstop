@@ -1,6 +1,6 @@
 # Backstop: design specification
 
-Status: DRAFT 4, 23 December 2026. Waiting for Naman's approval. No application code exists yet.
+Status: approved by Naman on 23 December 2026 and built. Where building it showed a better way, this document was changed with the code.
 Requirement IDs (P1, T2, ...) refer to [REQUIREMENTS.md](../REQUIREMENTS.md). The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
 
 Part 1 says what we are building and how it must behave. Part 2 says how.
@@ -76,7 +76,7 @@ Two screens, an event page and one panel.
 
 **Event.** A readable summary, one timeline per app with every attempt, the payload (collapsed, with size, copy and wrap), the headers. "Send again" per app.
 
-**Practice panel.** Reachable from every screen. A side panel on a laptop; a half-height sheet on a phone, so the sentence stays visible and is seen to change. Its second tab, "Connect", holds the receiving addresses, a `curl` example, and how an app should check signatures and ignore repeats.
+**Practice panel.** Reachable from every screen. A side panel on a laptop; a half-height sheet on a phone, so the sentence stays visible and is seen to change. Its second page, "Use your own script", holds the receiving addresses, a `curl` example, and how an app should check signatures and ignore repeats.
 
 ### The sentence
 
@@ -91,7 +91,7 @@ Show the first line that is true:
 | Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match, so we didn't take them. Check the secret for Stripe. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's recent deliveries. |
 | A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
 | Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
-| Held in the last 24 hours, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. |
+| Held in the last 24 hours, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. (Under 2 minutes: "It was down for 22 seconds.") |
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
 | Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. |
 
@@ -182,7 +182,7 @@ Customers Riya may need to write to.
 
 - **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 24 hours that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
 - **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Needs you, 422", "Trying again in 8 s", or "Accepted at 08:41".
-- Those still outstanding come first. The heading counts them: "2 customers still need help. For 9 more, Orders app accepted the event late."
+- Those still outstanding come first. The heading counts them: "2 customers are still waiting. For 9 more, Orders app accepted the event late." It doesn't say "need help", because during a short outage Riya is told to do nothing.
 - Events with no customer in them are one line at the end: "4 delayed events with no customer we could read."
 - **Copy outstanding** copies name, email, order and state for those still outstanding. With nobody outstanding it is disabled and says "Nobody outstanding".
 - It says what it knows and no more: "Accepted means Orders app answered 2xx. It doesn't prove the order was made. This covers events that reached Backstop."
@@ -259,7 +259,7 @@ Receiving never depends on the worker. If the worker is off, events are saved an
 |---|---|---|
 | Pages, API, receiving, practice apps | Vercel Hobby | No sleep. Bodies up to 4.5 MB, functions up to 300 s. Its scheduled jobs run once a day, so retries can't live here |
 | Database | Supabase free, as plain Postgres | 500 MB, two projects: live and test. Pauses after a quiet week, which a polling worker prevents. Vercel uses the transaction pooler (port 6543, no named prepared statements); the worker and migrations use the session pooler (5432). Turn off the Data API; we don't use it |
-| Worker | Railway free | $5 of credit a month, no card. Set the start command and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. Fallback: Hobby at $5 |
+| Worker | Railway free | $5 of credit a month, no card. Set the start command to `npm run worker`, no build command, and `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. Fallback: Hobby at $5 |
 
 Put all three near each other: each delivery makes several database trips. TypeScript throughout. Runtime dependencies are the ones already in `package.json`. No ORM: SQL is in the open because it is the part worth explaining.
 
@@ -273,20 +273,22 @@ lib/engine/policy.ts      every number and rule in section 5, pure functions
 lib/engine/receive.ts     save event and deliveries
 lib/engine/lane.ts        claim, finish, hold, send again
 lib/engine/send.ts        signed request
-lib/engine/alerts.ts      open, close, send
+lib/engine/alerts.ts      open and close
+lib/engine/messages.ts    send messages about alerts
 lib/sources/*.ts          per sender: verify, id, type, customer
 lib/followup.ts           section 6
+lib/now.ts, lib/events.ts what the pages read
 lib/sentence.ts           the table in section 4, pure function
 lib/practice/*.ts         payloads, burst, outage
-worker/index.ts           the loop
+worker/worker.ts          the loop; index.ts starts and stops it
 scripts/operator.ts       add a workspace, source, app or message address
-scripts/load.mjs          100 events against any address
+scripts/load.mjs          100 events against any Custom address
 migrations/*.sql          numbered, applied by npm run migrate
 ```
 
 ## 11. Data model
 
-Eight tables. Ids are `uuid`. Times are `timestamptz`, always set by the database clock. Deleting a workspace deletes everything under it.
+Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database clock. Deleting a workspace deletes everything under it.
 
 | Table | Columns |
 |---|---|
@@ -297,6 +299,7 @@ Eight tables. Ids are `uuid`. Times are `timestamptz`, always set by the databas
 | `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Partial index (app_id) where state is `needs_you` |
 | `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
 | `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at, close_sent_at, next_send_at, send_error. Partial unique index: one open per app and kind, and per source and kind |
+| `inbox_messages` | id, workspace_id, text, received_at. The practice inbox |
 | `worker_status` | one row: seen_at, database_bytes |
 
 `tries` counts failures since the last hold ended or the event was sent again, and only sets the next wait. `delayed` never goes back to false, so a late event can be recognised the next morning. `queued_at` is when the event arrived or was last sent again. Every "how long has it waited" rule (the 60 s, the 30 minutes, the waits in 5.2) counts from it, so sending an old event again doesn't raise an alarm at once.
@@ -348,19 +351,19 @@ If the database goes away, reconnect with growing waits up to 30 s and carry on.
 **Claim**, one transaction:
 
 ```sql
-select * from apps where id = $app for no key update;   -- everything about a lane happens under this lock
+-- everything about a lane happens under this lock
+select ... from apps where id = $app for no key update;
+
+select id, next_kind from deliveries
+where app_id = $app
+  and ((state = 'waiting' and next_try_at <= now())
+    or (state = 'sending' and lease_until < now()))
+order by created_at, id
+limit $slots;
 
 update deliveries set state = 'sending', lease_token = $token,
-       lease_until = now() + interval '30 seconds', last_tried_at = now()
-where id in (
-  select id from deliveries
-  where app_id = $app
-    and ((state = 'waiting' and next_try_at <= now())
-      or (state = 'sending' and lease_until < now()))
-  order by created_at
-  limit $slots
-  for update skip locked)
-returning *;
+       lease_until = now() + interval '30 seconds', last_tried_at = now(), next_kind = 'retry'
+where id = any($ids);
 ```
 
 **`for no key update`, not `for update`.** Saving a new event takes a light lock on each app's row because of the foreign key. A plain `for update` blocks that, so one stuck lane would stop us receiving events for everybody. Tested on Postgres 16.
@@ -369,7 +372,9 @@ If `resume_after` is in the future, claim nothing. It must be checked here, unde
 
 `$slots` is 5 minus the rows now in `sending` with a live lease, so two workers during a deploy share one limit. The 10 a second is counted per worker and can double for those few seconds.
 
-If the app is held, claim one row only, and only if `next_probe_at` has passed. Choose it from the same rows (`waiting`, or `sending` with an expired lease), but ignore `next_try_at` and order by `last_tried_at nulls first, created_at`. Set `next_probe_at` 30 s ahead, the length of the lease. **Never set it to null:** if the worker dies during a probe, a lane with no next probe is held for ever.
+There is no `skip locked`: the lock on the app already makes two workers take turns, and one lock is easier to reason about than two.
+
+If the app is held, claim one row only, and only if `next_probe_at` has passed and nothing else is in flight. Choose it from the same rows (`waiting`, or `sending` with an expired lease), but ignore `next_try_at` and order by `last_tried_at nulls first, created_at`. Set `next_probe_at` 30 s ahead, the length of the lease. **Never set it to null:** if the worker dies during a probe, a lane with no next probe is held for ever.
 
 In the same transaction mark any unfinished attempt of a reclaimed row `unknown`, then insert the new attempt. Commit before sending.
 
