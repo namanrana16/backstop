@@ -5,6 +5,7 @@ next-env.d.ts
 dist/
 coverage/
 *.log
+*.bundle
 __pycache__/
 .DS_Store
 Thumbs.db

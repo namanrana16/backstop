@@ -33,6 +33,9 @@ for (const file of (await readdir('docs/agents')).filter((name) => name.endsWith
   await copyIfMissing(`docs/agents/${file}`, `.claude/agents/${file}`);
 }
 await copyIfMissing('.env.example', '.env.local');
-if (!existsSync('.git')) run('git init --initial-branch=main');
+if (!existsSync('.git') && run('git init --initial-branch=main') && existsSync('backstop.bundle')) {
+  // Brings in the history of the first build. This kind of reset doesn't touch any file.
+  if (run('git fetch --quiet backstop.bundle main')) run('git reset --quiet FETCH_HEAD');
+}
 
 run('node scripts/doctor.mjs');
