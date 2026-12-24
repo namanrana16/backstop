@@ -181,6 +181,14 @@ pre {
   font-size: var(--text-s);
 }
 
+/* What a sender wrote may be of any length. */
+.threeLines {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;

@@ -59,10 +59,37 @@ The picture on the front page keeps its full sheets: nothing there has a state.
 | An address with a port counts as a new visitor each time | **Not changed.** Vercel sends none |
 | `OPTIONS` and 405 answers have no `Cache-Control` | **Not changed.** They hold nothing |
 
+## Slice 5: A6, A7, A12, A14, B5 to B10, C6, C8
+
+**A6 sends more than was asked for in one case.** After an outage of over 30 minutes she gets two messages: that nothing is overdue any more, and what the outage touched. Joining them would have tied two sets of rules together.
+
+**A practice app fails for up to 45 minutes, not 30.** "Overdue" begins at 30, and nobody could have seen it.
+
+Found while building, before the review:
+
+| Finding | Outcome |
+|---|---|
+| The focus came back or was lost by chance, because the page may not have been drawn yet | Fixed. It follows the drawing now, not a guess at its time |
+| "You can again in 21 seconds" stayed on the panel and hid that the next press worked. It could happen before, but a limit on one button made it common | Fixed. Only the latest press shows an error |
+| An event turned down before a hold and sent again after it counted as one that waited | Fixed, with a test |
+
+From the reviewer:
+
+| Finding | Outcome |
+|---|---|
+| After "Try now" the focus was still lost, because that button stays until the worker has sent | Accepted. It looks for up to 15 seconds, and stops if she goes elsewhere |
+| One event that keeps failing silenced the message about the whole outage | Accepted. Only a refusal holds it back now |
+| With 50,000 deliveries, waiting for the hour to pass cost 90 ms of counting every second | Accepted. It is checked before the counting |
+| If choosing these messages failed, other alerts taken in the same second were lost for a minute, again and again | Accepted |
+| "100 in 10 seconds" as the first press didn't begin with Kavya Shah | Accepted |
+| A condition without a test, and one that did nothing | Accepted. One has a test, one is gone |
+| A page left open during the update has to be reloaded before "I've handled these" works | **Not changed.** It says "Refresh", and nothing wrong happens |
+| Nothing on the page says that a message about a hold couldn't be sent | **Not changed.** The page shows everything that was in it. The spec says so |
+
 ## Where each finding of review 11 stands
 
 | State | Findings |
 |---|---|
-| Fixed | A1, A2, A3, A10, A11, A13, A16, B1, B2, B3, B4, C1, C2, C3, C4, C5, C7, D1, D2, D3, D4, D5 |
+| Fixed | A1, A2, A3, A6, A7, A10, A11, A12, A13, A14, A16, B1 to B10, C1 to C8, D1 to D5 |
 | Left out on purpose, for PRODUCT.md to defend | A4 (send accepted events again together), A5 (old events for a new app) |
-| Waiting for a decision | A6, A7, A8, A9, A12, A14, A15, A17, B5, B6, B7, B8, B9, B10, C6, C8, D6 |
+| Waiting for slice 6 | A8, A9, A15, A17, D6 |

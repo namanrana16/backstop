@@ -57,6 +57,12 @@ Keep the three in the same part of the world: every delivery makes several trips
 
 The site says "Deliveries are paused on our side" until the worker is running.
 
+### Have something watch the worker
+
+The worker sends the alerts, so it can't tell anyone that it died itself. `GET /api/health` answers **200** while the worker was heard from in the last 60 seconds, and **503** when it wasn't or the database can't be reached. It needs no login and says nothing else.
+
+Point a free uptime monitor at `https://<your site>/api/health`, once every minute or every five, and have it write to you after two failures in a row. A single one may be a deploy.
+
 ### Updating it
 
 **Run `npm run migrate` before you push.** The site and the worker deploy separately, and either can be first. The version that is running keeps working on a database that has the new migrations. The other way round doesn't work: a new version on an old database can fail to open pages, and can send an app the same event every 30 seconds because it can't write down the answer. Railway also runs the migrations before it starts the worker, but the site may be live before that.
@@ -90,6 +96,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 | 100 stores in 10 minutes, from everyone | A message to try again in a few minutes |
 | 50 MB in all the stores opened from one connection | New events there are refused until you press "Start over" in one of them |
 | 300 MB in all practice stores together | New practice events are refused until space is freed |
+| "100 in 10 seconds" once every 30 seconds for each store | How many seconds to wait |
 | 64 MB of practice events being sent at once | Large practice events may wait a few seconds for their turn when several visitors send them together. Nothing is lost, and ordinary ones aren't held up |
 
 ## Known problems
@@ -120,10 +127,9 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 **Running it**
 
 - **Adding an app or a sender needs the command line.** If visitors could enter an address, they could make our server call any address on its network. Evaluators can use the practice apps, or send from their own script.
-- **If the worker dies, nobody is told.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. An outside monitor would fix this.
-- **An outage shorter than 30 minutes sends no message**, not even afterwards. It heals by itself, and Now lists the customers it delayed for a week.
+- **If the worker dies, Riya gets no message about it.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. `/api/health` is there so that a monitor outside can tell whoever runs it.
+- **While an app is down for less than 30 minutes, no message is sent.** It heals by itself. If it was on hold for 5 minutes or more, one message afterwards says how many events waited and how many customers were affected. Now lists them for a week.
 - **If Backstop's own database is down, nothing says so afterwards.** Senders hear 503. Stripe and Shopify try again. GitHub doesn't, so send those again from its list of recent deliveries.
-- One message address that hangs can hold up other workspaces' messages by 10 seconds.
 - An app that is gone for good can't be removed. What waits for it can be marked as handled, one event at a time.
 - If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.

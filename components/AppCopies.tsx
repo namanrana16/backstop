@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useRef } from 'react';
+import { RECORD_DAYS } from '@/lib/engine/policy';
 import { count, nextTryText, statusText } from '@/lib/sentence';
 import type { AppView } from '@/lib/view';
 import styles from './AppCopies.module.css';
@@ -32,13 +34,14 @@ type Lane = { app: AppView; at: string; paused: boolean };
 
 function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
   const { api, token, refresh } = useStore();
+  const row = useRef<HTMLHeadingElement>(null);
   const act = useAction(async (action: string) => {
     await request(`${api}/apps/${app.id}/${action}`, { method: 'POST' });
     await refresh();
-  });
+  }, () => row.current);
   return (
     <li className={styles.copy} data-colour={app.colour}>
-      <h3>{app.name}</h3>
+      <h3 ref={row} tabIndex={-1}>{app.name}</h3>
       <div className={styles.state}>
         <State app={app} at={at} paused={paused} />
         {app.needsYou > 0 && <Mark state="needs_you">Turned down {count(app.needsYou, 'event')}</Mark>}
@@ -47,6 +50,11 @@ function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
             <Link href={`/w/${token}/events?app=${app.id}&state=extra_failed`}>
               Turned down {count(app.extraFailed, 'extra copy', 'extra copies')}
             </Link> after accepting the original{app.extraFailed === 1 ? '' : 's'}.
+          </p>
+        )}
+        {app.acceptedLate > 0 && (
+          <p className="small">
+            <Link href={`/w/${token}/events?app=${app.id}&state=late`}>{count(app.acceptedLate, 'event')}</Link> accepted late in the last {RECORD_DAYS} days
           </p>
         )}
         {act.error && <p role="alert">{act.error}</p>}

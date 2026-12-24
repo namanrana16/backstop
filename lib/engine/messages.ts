@@ -2,11 +2,13 @@ import type pg from 'pg';
 import { alertMessage } from '../sentence';
 import type { AlertKind } from '../types';
 import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES } from './policy';
+import { addressOf, post, type Recipient } from './post';
+import { sendSummary, takeSummaries } from './summaries';
 
 // Sends the messages about alerts. Kept apart from the lanes, so a broken message address
 // never holds up a delivery.
 
-interface Pending {
+interface Pending extends Recipient {
   id: string;
   closing: boolean;
   kind: AlertKind;
@@ -19,9 +21,6 @@ interface Pending {
   latest?: number | null;
   /** For a signatures alert: whether a good request has come since the last bad one. */
   proven: boolean | null;
-  token: string;
-  practice: boolean;
-  alert_url: string | null;
 }
 
 const seconds = (n: number) => `make_interval(secs => ${n})`;
@@ -127,29 +126,27 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
   return rows;
 }
 
-export async function sendMessages(pool: pg.Pool, publicUrl: string): Promise<void> {
+/**
+ * Every message that is due, each to be sent by itself: an address that hangs must hold up nobody else's.
+ * Taken ones aren't due again for a minute, so asking again while they are being sent gives only new ones.
+ */
+export async function dueMessages(pool: pg.Pool, publicUrl: string): Promise<(() => Promise<void>)[]> {
   await lowerCounts(pool);
   await restartWaiting(pool);
-  await Promise.all((await takeDue(pool)).map((message) => sendOne(pool, publicUrl, message)));
+  const alerts = await takeDue(pool);
+  // The alerts are taken by now. They must go out even if this fails.
+  const summaries = await takeSummaries(pool).catch((error: Error) => {
+    console.error('No message about ended holds:', error.message);
+    return [];
+  });
+  return [
+    ...alerts.map((message) => () => sendOne(pool, publicUrl, message)),
+    ...summaries.map((summary) => () => sendSummary(pool, publicUrl, summary)),
+  ];
 }
 
 async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Promise<void> {
-  const address = message.practice ? `${publicUrl}/practice/inbox/${message.token}` : message.alert_url!;
-  const text = `${alertMessage(message)} ${publicUrl}/w/${message.token}`;
-  let problem: string | null = null;
-  try {
-    const response = await fetch(address, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
-    });
-    await response.body?.cancel();
-    if (!response.ok) problem = `Answered ${response.status}`;
-  } catch (error) {
-    problem = (error as Error).name === 'TimeoutError' ? 'No answer within 10 seconds' : 'Could not be reached';
-  }
+  const problem = await post(addressOf(message, publicUrl), `${alertMessage(message)} ${publicUrl}/w/${message.token}`);
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
   if (!problem) {
     await pool.query(

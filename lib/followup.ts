@@ -7,22 +7,26 @@ import { OTHER_ORDER } from './words';
 
 const LATE_SECONDS = 60;
 
-/** Accepted in the last week, but not straight away. The sentence and the list must agree on this. */
-export const ACCEPTED_LATE = `d.accepted_at > now() - interval '${RECORD_DAYS} days'
-  and (d.delayed or d.accepted_at - d.created_at > make_interval(secs => ${LATE_SECONDS}))`;
+/** Not straight away. Only for what was accepted. */
+export const TOOK_LONG = `(d.delayed or d.accepted_at - d.created_at > make_interval(secs => ${LATE_SECONDS}))`;
+/** Accepted in the last week, but not straight away. The sentence, both lists and the counts must agree on this. */
+export const ACCEPTED_LATE = `d.accepted_at > now() - interval '${RECORD_DAYS} days' and ${TOOK_LONG}`;
+
+/**
+ * What makes two events the same person: their email, or without one, the sender and its order number.
+ * A name alone is not enough, so such an event is a line of its own. Null with no customer in it.
+ */
+export const CUSTOMER_KEY = `case when e.customer_email is not null then lower(e.customer_email)
+              when e.order_ref is not null then 'order ' || e.source_id || ' ' || e.order_ref
+              when e.customer_name is not null then 'event ' || e.id end`;
 
 /**
  * One row per late delivery to an app whose customers would notice.
  * Outstanding ones stay whatever their age. Settled ones drop off after a week.
- *
- * `key` is what makes two events the same person: their email, or without one, the sender and its order
- * number. A name alone is not enough, so such an event is a line of its own.
  */
 const LATE = `
   select lower(e.customer_email) as email, e.customer_name as name,
-         case when e.customer_email is not null then lower(e.customer_email)
-              when e.order_ref is not null then 'order ' || e.source_id || ' ' || e.order_ref
-              when e.customer_name is not null then 'event ' || e.id end as key,
+         ${CUSTOMER_KEY} as key,
          e.order_ref, e.received_at,
          case when d.accepted_at is not null then 'accepted' else d.state end as state,
          d.last_status, d.accepted_at, a.name as app,

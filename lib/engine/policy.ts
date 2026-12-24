@@ -20,6 +20,12 @@ export const REPEAT_WHEN_TIMES = 2;
 export const REPEAT_AFTER_SECONDS = 60 * 60;
 /** How long a failing message is tried, counted from its first failure. */
 export const MESSAGE_TRIED_FOR_SECONDS = 60 * 60;
+/** A shorter hold heals before she could do anything, so no message tells of it. */
+export const HOLD_WORTH_TELLING_SECONDS = 5 * 60;
+/** How long the message about an ended hold waits for the last events before it says how many are left. */
+export const HOLD_SETTLES_SECONDS = 10 * 60;
+/** After this it is no news any more. Longer than the hour it may wait for an earlier one, and its hour of tries. */
+export const HOLD_IS_NEWS_SECONDS = 3 * 60 * 60;
 /** How often a 409 may mean "I'm still working on the copy that timed out" before it means no. */
 export const CONFLICTS_TO_RETRY = 3;
 /** Older events go first, so this many hold up a new one: for 100 seconds at 10 a second, longer if the app is slow. */
@@ -93,6 +99,10 @@ export const STORES_PER_VISITOR_A_DAY = 10;
 /** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */
 export const STORES_PER_WINDOW = 100;
 export const STORES_WINDOW_MINUTES = 10;
+/** The button that sends 100 at once. */
+export const BURST_EVERY_SECONDS = 30;
+/** Then a practice app works again by itself. Longer than OVERDUE_SECONDS, or nobody could see that alert. */
+export const PRACTICE_MODE_MINUTES = 45;
 /** Practice events the worker may be sending at once. It takes about twice this in memory, and has 1 GB. */
 export const PRACTICE_BYTES_IN_FLIGHT = 64 * MB;
 /** The part of it that large events may use. The rest is for ordinary ones. */

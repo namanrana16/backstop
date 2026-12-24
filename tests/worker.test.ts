@@ -193,6 +193,23 @@ describe('keeping its own promises', () => {
     }
   });
 
+  test("a message address that hangs doesn't hold up another workspace's message, nor the next one after it", async () => {
+    const [stuck, fine] = [await createStore(pool), await createStore(pool)];
+    const [hanging, taking] = [await listen(hangs), await listen(answers(200))];
+    for (const [store, { address }] of [[stuck, hanging], [fine, taking]] as const) {
+      await pool.query('update workspaces set practice = false, alert_url = $2 where id = $1', [store.workspaceId, address]);
+    }
+    await openAppAlert(pool, stuck.orders, 'refusing', 401);
+    start();
+    await eventually('the first address hangs', 4_000, () => hanging.requests() === 1);
+    // It has 10 seconds. These two have to be out long before.
+    await openAppAlert(pool, fine.orders, 'refusing', 401);
+    await eventually('the other message is out', 3_000, () => taking.requests() === 1);
+    await openAppAlert(pool, fine.analytics, 'refusing', 401);
+    await eventually('and the next', 3_000, () => taking.requests() === 2);
+    expect(hanging.requests()).toBe(1);
+  });
+
   test('says that it is alive on every tick, also while an app and a message address hang', async () => {
     const store = await createStore(pool);
     const stuck = await listen(hangs);

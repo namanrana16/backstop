@@ -8,7 +8,7 @@ const clock = (iso: string) => iso.slice(11, 16);
 
 const app = (changes: Partial<AppView> = {}): AppView => ({
   id: 'orders', name: 'Orders app', colour: 'canary', customersNotice: true, practiceMode: null, heldSince: null, lastStatus: 200,
-  open: 0, sending: 0, needsYou: 0, dismissed: 0, extraFailed: 0, rejectionVersion: '0', rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
+  open: 0, sending: 0, needsYou: 0, dismissed: 0, extraFailed: 0, rejectionVersion: '0', rejectedAsOf: null, rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
 });
 const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,

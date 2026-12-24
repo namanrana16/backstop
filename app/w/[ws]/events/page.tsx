@@ -6,8 +6,9 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 import { Button } from '@/components/Button';
 import { clock, request, retryOptions, useAction } from '@/components/live';
+import { Name } from '@/components/Name';
 import { useStore } from '@/components/Shell';
-import { RESEND_AT_ONCE } from '@/lib/engine/policy';
+import { RECORD_DAYS, RESEND_AT_ONCE } from '@/lib/engine/policy';
 import { count, workerPaused } from '@/lib/sentence';
 import { fromInput, toInput } from '@/lib/time';
 import type { EventRow, TurnedDown } from '@/lib/view';
@@ -39,6 +40,7 @@ const STATES = [
   ['open', 'On the way'],
   ['needs_you', 'Needs you'],
   ['accepted', 'Accepted'],
+  ['late', 'Accepted late'],
   ['dismissed', 'Handled by you'],
   ['extra_failed', 'Failed extra copies'],
 ] as const;
@@ -97,9 +99,10 @@ function Events() {
         <Search value={filter.q} onChange={(q) => change({ q })} />
         <fieldset className={styles.states}>
           <legend className="visuallyHidden">State</legend>
-          {/* The last two are rare, so they only take up space when there are some. */}
+          {/* The last three are rare, so they only take up space when there are some. */}
           {STATES.filter(([value]) => filter.state === value || (value === 'extra_failed' ? now?.apps.some((app) => app.extraFailed)
-            : value === 'dismissed' ? now?.apps.some((app) => app.dismissed) : true)).map(([value, label]) => (
+            : value === 'dismissed' ? now?.apps.some((app) => app.dismissed)
+              : value === 'late' ? now?.apps.some((app) => app.acceptedLate) : true)).map(([value, label]) => (
             <label key={label}>
               <input type="radio" name="state" checked={filter.state === value} onChange={() => change({ state: value })} />
               <span>{label}</span>
@@ -126,6 +129,9 @@ function Events() {
       )}
       {!filter.app && filter.state === 'needs_you' && events.length > 0 && (
         <p className={`${styles.hint} small`}>Choose an app to send these again, all at once.</p>
+      )}
+      {filter.state === 'late' && events.length > 0 && (
+        <p className={`${styles.hint} small`}>Accepted in the last {RECORD_DAYS} days, but not straight away.</p>
       )}
       {chosen && filter.state === 'accepted' && events.length > 0 && (
         <p className={`${styles.hint} small`}>
@@ -313,8 +319,8 @@ function Row({ event, apps, href }: { event: EventRow; apps: Column[]; href: str
         <span className="quiet small">{SOURCE_NAMES[event.source]}</span>
       </div>
       <div className={styles.who}>
-        {event.customerName ?? event.customerEmail}
-        {event.orderRef && <span className="quiet"> {event.orderRef}</span>}
+        {event.customerName ? <Name>{event.customerName}</Name> : event.customerEmail && <span>{event.customerEmail}</span>}
+        {event.orderRef && <bdi className="quiet">{event.orderRef}</bdi>}
       </div>
       <EventCopies apps={apps} deliveries={event.deliveries} />
     </li>

@@ -20,7 +20,7 @@ export function EventCopies({ apps, deliveries }: { apps: Column[]; deliveries: 
             <span className={styles.appName}>{app.name}</span>
             {!delivery ? <span className="quiet">Not connected then</span> : delivery.acceptedAt ? (
               <div>
-                <Mark state="accepted" late={delivery.delayed} />
+                <Mark state="accepted" late={delivery.late} />
                 <ExtraCopy state={delivery.state} />
               </div>
             ) : <Mark state={delivery.state} />}

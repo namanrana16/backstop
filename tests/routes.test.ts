@@ -62,6 +62,47 @@ describe('POST /in/:token', () => {
     expect(await count(pool, 'events')).toBe(0);
   });
 
+  /** A body that arrives in pieces, and whether anyone read it. `size` may be more than there is. */
+  const stream = (token: string, pieces: number, headers: Record<string, string>) => {
+    const read = { pieces: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (read.pieces === pieces) return controller.close();
+        read.pieces += 1;
+        controller.enqueue(new Uint8Array(1024 * 1024).fill(97));
+      },
+      cancel() { read.cancelled = true; },
+    }, { highWaterMark: 0 });
+    const request = new Request(`http://backstop.test/in/${token}`, { method: 'POST', body, headers, duplex: 'half' } as RequestInit);
+    return { read, answer: receive(request, { params: Promise.resolve({ token }) }) };
+  };
+
+  test('refuses a body whose Content-Length is over 4 MB without reading any of it, and tells her', async () => {
+    const store = await createStore(pool);
+    const { read, answer } = stream(store.sources.github.token, 600, { 'content-length': String(4 * 1024 * 1024 + 1) });
+    expect((await answer).status).toBe(413);
+    expect(read).toEqual({ pieces: 0, cancelled: true });
+    expect((await pool.query(`select too_large from sources where kind = 'github'`)).rows[0].too_large).toBe(1);
+  });
+
+  test.each([['is missing', {}], ['lies', { 'content-length': '10' }], ['is nonsense', { 'content-length': 'many' }]])('stops reading at 4 MB when Content-Length %s', async (_, headers) => {
+    const store = await createStore(pool);
+    const { read, answer } = stream(store.sources.custom.token, 600, headers as Record<string, string>);
+    expect((await answer).status).toBe(413);
+    expect(read).toEqual({ pieces: 5, cancelled: true });
+    expect(await count(pool, 'events')).toBe(0);
+  });
+
+  test('a body of exactly 4 MB in pieces is saved as it came', async () => {
+    const store = await createStore(pool);
+    expect((await stream(store.sources.custom.token, 4, { 'content-length': String(4 * 1024 * 1024) }).answer).status).toBe(200);
+    expect((await pool.query('select length(body) as length, body = decode(repeat(\'61\', $1), \'hex\') as same from events', [4 * 1024 * 1024])).rows).toEqual([{ length: 4 * 1024 * 1024, same: true }]);
+  });
+
+  test('a large body to an address nobody has is 404', async () => {
+    expect((await stream('nobody', 600, { 'content-length': '629145600' }).answer).status).toBe(404);
+  });
+
   test('answers 404 to an address nobody has', async () => {
     expect((await post('nobody', json({}))).status).toBe(404);
     // Not 503: the sender would try for days.

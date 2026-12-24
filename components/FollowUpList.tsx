@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { count } from '@/lib/sentence';
 import type { AppView, FollowUp, Person } from '@/lib/view';
 import { OTHER_ORDER } from '@/lib/words';
@@ -9,6 +9,7 @@ import styles from './FollowUpList.module.css';
 import { Button } from './Button';
 import { clock, request, useAction } from './live';
 import { Mark, Stamp } from './Mark';
+import { Name } from './Name';
 import { useStore } from './Shell';
 
 /** Section 6 of the spec: customers Riya may need to write to. */
@@ -112,7 +113,12 @@ const ORDERS_SHOWN = 3;
 function orders(refs: string[]) {
   if (!refs.length) return <span className="quiet">No order number</span>;
   const more = refs.length - ORDERS_SHOWN;
-  return refs.slice(0, ORDERS_SHOWN).join(', ') + (more > 0 ? ` and ${more} more` : '');
+  return (
+    <>
+      {refs.slice(0, ORDERS_SHOWN).map((ref, index) => <Fragment key={ref}>{index > 0 && ', '}<bdi>{ref}</bdi></Fragment>)}
+      {more > 0 && ` and ${more} more`}
+    </>
+  );
 }
 
 function Line({ person }: { person: Person }) {
@@ -123,7 +129,7 @@ function Line({ person }: { person: Person }) {
     <tr>
       <th scope="row">
         <Link href={`/w/${token}/events?q=${encodeURIComponent(email ?? name ?? order ?? '')}`}>
-          {name ?? (email ? <Email address={email} /> : `Order ${order}`)}
+          {name ? <Name>{name}</Name> : email ? <Email address={email} /> : <>Order <bdi>{order}</bdi></>}
         </Link>
         {name && email && <span className="quiet small"><Email address={email} /></span>}
         {!email && <span className="quiet small">No email in the event</span>}
@@ -131,7 +137,7 @@ function Line({ person }: { person: Person }) {
       <td className={styles.orders}>
         {!person.orders.length && person.others.length > 0 ? 'An event with no order number' : orders(person.orders)}
         {person.others.slice(0, ORDERS_SHOWN).map(({ order, state }) => (
-          <span key={order} className="quiet small">{order} {OTHER_ORDER[state]}</span>
+          <span key={order} className="quiet small"><bdi>{order}</bdi> {OTHER_ORDER[state]}</span>
         ))}
       </td>
       <td className={styles.state}>

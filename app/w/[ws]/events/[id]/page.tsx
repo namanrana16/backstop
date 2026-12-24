@@ -7,6 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/Button';
 import { clock, request, requestText, retryOptions, useAction, useLive } from '@/components/live';
 import { Mark, Stamp } from '@/components/Mark';
+import { Question } from '@/components/Question';
 import { useStore } from '@/components/Shell';
 import { count, nextTryText, statusText, workerPaused } from '@/lib/sentence';
 import type { AttemptView, DeliveryView, EventView } from '@/lib/view';
@@ -41,9 +42,11 @@ export default function EventPage() {
       {back}
       {error && <p role="alert">{error.message}</p>}
       <header>
-        <h1>{title}</h1>
+        <h1 className="threeLines">
+          {typeName(event.type)}{event.customerName && <> from <bdi>{event.customerName}</bdi></>}
+        </h1>
         <p className={styles.facts}>
-          {event.orderRef && <span>Order {event.orderRef}</span>}
+          {event.orderRef && <span>Order <bdi>{event.orderRef}</bdi></span>}
           {event.customerEmail && <span>{event.customerEmail}</span>}
           <span>
             Arrived from {SOURCE_NAMES[event.source]} at {clock(event.receivedAt, true)}
@@ -78,8 +81,11 @@ export default function EventPage() {
 }
 
 function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: DeliveryView; at: string; refresh: () => Promise<unknown> }) {
-  const { api, now } = useStore();
+  const { api, now, refresh: refreshNow } = useStore();
   const paused = now && workerPaused(now);
+  const app = now?.apps.find(({ id }) => id === delivery.appId);
+  // Where the keyboard goes when a button has done its work and is gone.
+  const head = useRef<HTMLDivElement>(null);
   const resendDisabled = !now || paused;
   // A question is about what she saw. If the delivery moves on, it goes away.
   const seen = `${delivery.state} ${delivery.lastTriedAt}`;
@@ -97,18 +103,22 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
     const { sent } = await request<{ sent: number }>(`${api}/deliveries/${delivery.id}/send-again`, { method: 'POST', body });
     await refresh();
     if (!sent) throw new Error('This delivery changed. Check the latest try before sending again.');
-  });
+  }, () => head.current);
   const dismiss = useAction(async () => {
     setQuestion(null);
     const { dismissed } = await request<{ dismissed: number }>(`${api}/deliveries/${delivery.id}/dismiss`, { method: 'POST' });
     await refresh();
     if (!dismissed) throw new Error('It is being sent right now, or it was settled. Check the latest try.');
-  });
+  }, () => head.current);
+  const tryNow = useAction(async () => {
+    await request(`${api}/apps/${delivery.appId}/try-now`, { method: 'POST' });
+    await Promise.all([refresh(), refreshNow()]);
+  }, () => head.current);
   const canResend = delivery.state === 'accepted' || delivery.state === 'needs_you' || delivery.state === 'dismissed';
   const canDismiss = delivery.state === 'needs_you' || delivery.state === 'waiting';
   return (
     <section className={styles.copy} data-colour={delivery.colour} aria-label={delivery.app}>
-      <div className={styles.copyHead}>
+      <div className={styles.copyHead} ref={head} tabIndex={-1}>
         <h2>{delivery.app}</h2>
         {delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state} />}
       </div>
@@ -133,6 +143,11 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
               {send.busy ? 'Queuing' : 'Send again'}
             </Button>
           )}
+          {delivery.state === 'waiting' && app && !paused && (
+            <Button disabled={app.rateLimited} busy={tryNow.busy || app.sending > 0} onClick={() => tryNow.run()}>
+              Try {app.name} now
+            </Button>
+          )}
           {canDismiss && (
             <Button ref={openers.dismiss} busy={dismiss.busy} onClick={() => setQuestion({ about: 'dismiss', seen })}>
               {dismiss.busy ? 'Saving' : delivery.acceptedAt ? 'Forget the extra copy' : "I've handled this"}
@@ -141,26 +156,24 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
         </div>
       )}
       {asking === 'dismiss' && (
-        <div className={styles.ask} role="group" aria-label="Handled?">
-          <p>
-            {delivery.acceptedAt
-              ? `We'll stop sending the extra copy. ${delivery.app} keeps the one it accepted.`
-              : `We'll stop sending this to ${delivery.app} and take it off your lists. Every try stays here, and you can still send it again.`}
-          </p>
-          <Button primary busy={dismiss.busy} onClick={dismiss.run}>{delivery.acceptedAt ? 'Forget it' : "Yes, it's handled"}</Button>
-          <Button autoFocus onClick={() => leave('dismiss')}>Not yet</Button>
-        </div>
+        <Question
+          className={styles.ask} label="Handled?" busy={dismiss.busy} onYes={dismiss.run} onNo={() => leave('dismiss')}
+          yes={delivery.acceptedAt ? 'Forget it' : "Yes, it's handled"} no="Not yet"
+        >
+          {delivery.acceptedAt
+            ? `We'll stop sending the extra copy. ${delivery.app} keeps the one it accepted.`
+            : `We'll stop sending this to ${delivery.app} and take it off your lists. Every try stays here, and you can still send it again.`}
+        </Question>
       )}
       {asking === 'send' && (
-        <div className={styles.ask} role="group" aria-label="Send again?">
-          <p>{delivery.app} already accepted this. It may act on it twice.</p>
-          <Button primary disabled={resendDisabled} busy={send.busy} onClick={() => send.run(true)}>
-            Send it anyway
-          </Button>
-          <Button autoFocus onClick={() => leave('send')}>Leave it</Button>
-        </div>
+        <Question
+          className={styles.ask} label="Send again?" disabled={resendDisabled} busy={send.busy} onYes={() => send.run(true)} onNo={() => leave('send')}
+          yes="Send it anyway" no="Leave it"
+        >
+          {delivery.app} already accepted this. It may act on it twice.
+        </Question>
       )}
-      {(send.error ?? dismiss.error) && <p role="alert">{send.error ?? dismiss.error}</p>}
+      {(send.error ?? dismiss.error ?? tryNow.error) && <p role="alert">{send.error ?? dismiss.error ?? tryNow.error}</p>}
     </section>
   );
 }

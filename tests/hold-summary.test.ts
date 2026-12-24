@@ -1,0 +1,277 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { sweepAlerts } from '@/lib/engine/alerts';
+import { claim, dismiss, sendAgain } from '@/lib/engine/lane';
+import { receive } from '@/lib/engine/receive';
+import { alertsOf, answer, appRow, deliveriesOf, deliveryOf, drain, json, sendEvent, sendEvents, sendMessages, startHold, stripeHeaders, withTrigger } from './engine-helpers';
+import { createStore, elapse, useDatabase, type Store } from './helpers';
+
+// Section 5.4 of the spec: a hold of 5 minutes or more is told once, when it is over.
+
+const pool = useDatabase();
+let received: string[] = [];
+let status = 200;
+const slack = createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  received.push(JSON.parse(body).text.replace(/ http\S+$/, ''));
+  response.writeHead(status).end();
+});
+let site = '';
+beforeAll(async () => {
+  await new Promise<void>((resolve) => slack.listen(0, '127.0.0.1', resolve));
+  site = `http://127.0.0.1:${(slack.address() as AddressInfo).port}`;
+});
+afterAll(() => slack.close());
+
+let store: Store;
+beforeEach(async () => {
+  received = [];
+  status = 200;
+  store = await createStore(pool);
+});
+
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const run = () => sendMessages(pool, site);
+
+/** A payment from someone with this address. */
+async function pay(email: string): Promise<string> {
+  const { token, secret } = store.sources.stripe;
+  const raw = json({ id: `evt_${Math.random()}`, type: 'payment_intent.succeeded', data: { object: { receipt_email: email } } });
+  const { body } = await receive(pool, { token, raw, headers: stripeHeaders(secret!, raw) });
+  return body.id as string;
+}
+
+/** On hold for so long, with three events and then whatever `meanwhile` adds. */
+async function hold(seconds: number, meanwhile: () => Promise<unknown> = async () => {}, appId = store.orders) {
+  await startHold(pool, store, appId);
+  await meanwhile();
+  await elapse(pool, seconds);
+}
+
+/** The app is up again. The probe ends the hold, and the rest follows. */
+async function comeBack(answers = 200, appId = store.orders) {
+  await answer(pool, await claim(pool, appId), answers);
+  expect((await appRow(pool, appId)).held_at).toBeNull();
+  await drain(pool, appId, answers);
+}
+
+test("the brief's 20 minutes: one message, when it is over, with events and customers", async () => {
+  await hold(20 * MINUTE, async () => {
+    for (const email of ['kavya@example.com', 'KAVYA@example.com', 'arjun@example.com']) await pay(email);
+    await run();
+    expect(received).toEqual([]);
+  });
+  await run();
+  expect(received).toEqual([]);
+  await comeBack();
+  await run();
+  await run();
+  expect(received).toEqual([
+    'Orders app is back. It was on hold for 20 minutes. All 6 events that waited are accepted now. 2 customers were affected: they are on the follow-up list.',
+  ]);
+});
+
+test('a hold of under 5 minutes says nothing', async () => {
+  await hold(4 * MINUTE);
+  await comeBack();
+  await run();
+  expect(received).toEqual([]);
+});
+
+test('an app customers would not notice has events but no customers', async () => {
+  await hold(10 * MINUTE, () => pay('kavya@example.com'), store.analytics);
+  await comeBack(200, store.analytics);
+  await run();
+  expect(received).toEqual(['Analytics app is back. It was on hold for 10 minutes. All 4 events that waited are accepted now.']);
+});
+
+test('it waits until the events are settled, and after 10 minutes says what is still on its way', async () => {
+  await hold(10 * MINUTE);
+  await answer(pool, await claim(pool, store.orders), 200);
+  await run();
+  expect(received).toEqual([]);
+  await elapse(pool, 11 * MINUTE);
+  await run();
+  expect(received).toEqual(['Orders app is back. It was on hold for 10 minutes. Of 3 events that waited, 1 is accepted and 2 are still on their way.']);
+});
+
+test('what it turned down on its return is not called accepted', async () => {
+  await hold(10 * MINUTE);
+  await answer(pool, await claim(pool, store.orders), 422);
+  await drain(pool, store.orders, 200);
+  await run();
+  const [summary] = received.filter((text) => text.includes('is back'));
+  expect(summary).toBe('Orders app is back. It was on hold for 10 minutes. Of 3 events that waited, 2 are accepted and 1 was turned down and needs you.');
+});
+
+test('what was accepted or turned down before the hold is not counted, nor what she handled, nor an extra copy', async () => {
+  await sendEvents(pool, store, 2);
+  await drain(pool, store.orders, 422);
+  await sendEvents(pool, store, 4);
+  await drain(pool, store.orders, 200);
+  await hold(10 * MINUTE);
+  const waiting = (await deliveriesOf(pool, store.orders)).filter((delivery) => delivery.state === 'waiting');
+  expect(await dismiss(pool, store.workspaceId, waiting[0].id)).toBe(1);
+  await comeBack();
+  await run();
+  expect(received.filter((text) => text.includes('is back'))).toEqual([
+    'Orders app is back. It was on hold for 10 minutes. Both events that waited are accepted now.',
+  ]);
+});
+
+test('an event that arrived after the hold is not counted', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await sendEvents(pool, store, 5);
+  await drain(pool, store.orders, 200);
+  await run();
+  expect(received).toEqual([expect.stringContaining('All 3 events')]);
+});
+
+test('nor one it turned down before the hold and that she sent again after it', async () => {
+  const old = await sendEvent(pool, store);
+  await drain(pool, store.orders, 422);
+  await hold(10 * MINUTE);
+  await answer(pool, await claim(pool, store.orders), 200);
+  const { id, tried_text } = await deliveryOf(pool, old, store.orders);
+  expect(await sendAgain(pool, store.workspaceId, id, tried_text)).toBe(1);
+  await drain(pool, store.orders, 200);
+  await run();
+  expect(received.filter((text) => text.includes('is back'))).toEqual([expect.stringContaining('All 3 events')]);
+});
+
+test('one event that still fails does not keep the message from going out', async () => {
+  await hold(20 * MINUTE);
+  await answer(pool, await claim(pool, store.orders), 200);
+  const [stubborn, ...rest] = await claim(pool, store.orders);
+  await answer(pool, rest, 200);
+  await answer(pool, [stubborn!], 500);
+  await run();
+  expect(received).toEqual([]);
+  await elapse(pool, 11 * MINUTE);
+  await run();
+  expect(received).toEqual(['Orders app is back. It was on hold for 20 minutes. Of 3 events that waited, 2 are accepted and 1 is still on its way.']);
+});
+
+test('a summary that fails to be chosen does not cost her the other messages', async () => {
+  await hold(10 * MINUTE, () => drain(pool, store.analytics, 200));
+  await comeBack();
+  await sendEvents(pool, store, 1);
+  await drain(pool, store.analytics, 422);
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await withTrigger(pool, 'alerts', 'update', `if new.kind = 'held' then raise exception 'boom'; end if`, run);
+  expect(logged).toHaveBeenCalled();
+  logged.mockRestore();
+  expect(received).toEqual([expect.stringMatching(/^Analytics app turned down 1 event/)]);
+});
+
+test('nothing says that it is back while it is on hold again, whatever it answered last', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await startHold(pool, store);
+  await pool.query(`update apps set last_result = 'accepted'`);
+  await run();
+  expect(received).toEqual([]);
+});
+
+test('nothing says that it is back while it is on hold again, or refuses', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await startHold(pool, store);
+  await run();
+  expect(received).toEqual([]);
+  await elapse(pool, 11);
+  await comeBack();
+  await sendEvent(pool, store);
+  await answer(pool, await claim(pool, store.orders), 401);
+  await run();
+  expect(received).toEqual([]);
+});
+
+test('three holds in an hour are two messages, and the second tells of both that came after the first', async () => {
+  await hold(6 * MINUTE);
+  await comeBack();
+  await run();
+  for (const minutes of [7, 8]) {
+    await hold(minutes * MINUTE);
+    await comeBack();
+    await run();
+  }
+  expect(received).toHaveLength(1);
+  await elapse(pool, HOUR);
+  await run();
+  await run();
+  expect(received).toEqual([
+    'Orders app is back. It was on hold for 6 minutes. All 3 events that waited are accepted now.',
+    'Orders app is back. It was on hold 2 times, 15 minutes in all. All 6 events that waited are accepted now.',
+  ]);
+});
+
+test("one app's summary doesn't hold back another's", async () => {
+  for (const app of [store.orders, store.analytics]) {
+    await hold(6 * MINUTE, undefined, app);
+    await comeBack(200, app);
+    await run();
+  }
+  expect(received).toEqual([expect.stringMatching(/^Orders app is back/), expect.stringMatching(/^Analytics app is back/)]);
+});
+
+test('a failed message is tried again a minute later, and given up after an hour', async () => {
+  status = 500;
+  await hold(10 * MINUTE);
+  await comeBack();
+  await run();
+  await run();
+  expect(received).toHaveLength(1);
+  await elapse(pool, 61);
+  await run();
+  expect(received).toHaveLength(2);
+  await elapse(pool, HOUR);
+  status = 200;
+  await run();
+  expect(received).toHaveLength(2);
+});
+
+test('one that ended over 3 hours ago is not news, so an update sends nothing about the past', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await elapse(pool, 3 * HOUR + 1);
+  await run();
+  expect(received).toEqual([]);
+});
+
+test('an hour of outage: overdue, that nothing is any more, and whom it touched', async () => {
+  await hold(50 * MINUTE, () => drain(pool, store.analytics, 200));
+  await sweepAlerts(pool);
+  await run();
+  await comeBack();
+  await sweepAlerts(pool);
+  await run();
+  expect(received).toHaveLength(3);
+  expect(received[0]).toMatch(/for over 30 minutes/);
+  expect(received.slice(1).sort()).toEqual([
+    'Nothing is overdue for Orders app any more.', 'Orders app is back. It was on hold for 50 minutes. All 3 events that waited are accepted now.',
+  ]);
+});
+
+describe('when everything behind a hold was handled by her', () => {
+  test('there is no summary, because the app never came back', async () => {
+    await hold(10 * MINUTE);
+    for (const { id } of await deliveriesOf(pool, store.orders)) await dismiss(pool, store.workspaceId, id);
+    await pool.query(`update apps set last_result = 'accepted'`);
+    await run();
+    expect(received).toEqual([]);
+    expect(await alertsOf(pool, 'held')).toEqual([]);
+  });
+});
+
+test("an operator's workspace without a message address gets none", async () => {
+  await pool.query('update workspaces set practice = false');
+  await hold(10 * MINUTE);
+  await comeBack();
+  await run();
+  expect(received).toEqual([]);
+});

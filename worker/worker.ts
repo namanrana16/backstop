@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { sweepAlerts } from '../lib/engine/alerts';
 import { appsWithWork, claim, finish, type Answer, type Claimed } from '../lib/engine/lane';
 import { PracticeMemory } from '../lib/engine/memory';
-import { sendMessages } from '../lib/engine/messages';
+import { dueMessages } from '../lib/engine/messages';
 import { MAX_STARTS_PER_SECOND } from '../lib/engine/policy';
 import { send } from '../lib/engine/send';
 
@@ -20,7 +20,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class Worker {
   private stopping = false;
   private readonly turns = new Map<string, Promise<void>>();
-  private messages: Promise<void> | null = null;
+  private readonly messages = new Set<Promise<void>>();
+  private choosing: Promise<void> | null = null;
   private lastHour = 0;
   private readonly memory = new PracticeMemory();
 
@@ -47,7 +48,7 @@ export class Worker {
   /** Takes nothing new, and gives requests already sent a chance to be recorded. */
   async stop(): Promise<void> {
     this.stopping = true;
-    await Promise.race([Promise.all([...this.turns.values(), this.messages]), sleep(STOP_WITHIN_MS)]);
+    await Promise.race([Promise.all([...this.turns.values(), this.choosing, ...this.messages]), sleep(STOP_WITHIN_MS)]);
   }
 
   async tick(): Promise<void> {
@@ -55,10 +56,22 @@ export class Worker {
       `insert into worker_status (seen_at) values (now()) on conflict (only_row) do update set seen_at = now()`);
     for (const appId of await appsWithWork(this.pool)) this.startTurn(appId);
     await sweepAlerts(this.pool);
-    this.messages ??= sendMessages(this.pool, this.publicUrl)
-      .catch((error: Error) => console.error('Messages could not be sent:', error.message))
-      .finally(() => (this.messages = null));
+    this.sendMessages();
     await this.housekeeping();
+  }
+
+  /** Nobody waits for a message, not even the next one: an address may take 10 seconds to say nothing. */
+  private sendMessages() {
+    const complain = (error: Error) => console.error('Messages could not be sent:', error.message);
+    this.choosing ??= dueMessages(this.pool, this.publicUrl)
+      .then((messages) => {
+        for (const send of messages) {
+          const sending: Promise<void> = send().catch(complain).finally(() => this.messages.delete(sending));
+          this.messages.add(sending);
+        }
+      })
+      .catch(complain)
+      .finally(() => (this.choosing = null));
   }
 
   /** Not awaited by anyone: one slow app must never hold up another. */

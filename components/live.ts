@@ -109,20 +109,39 @@ function useServerTime(at: string | undefined, frozen: boolean): string | undefi
   return new Date(Date.parse(at) + Math.min(LONGEST_GUESS_MS, Math.max(0, now - received.when))).toISOString();
 }
 
-/** Runs one action at a time, and holds its error until the next try. */
-export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>) {
+/**
+ * The button may stay until the worker has sent something and we asked again, so this looks for up to 15 seconds.
+ * It stops as soon as the focus goes anywhere else.
+ */
+function followFocus(pressed: Element, changed: () => HTMLElement | null, looks = 150) {
+  setTimeout(() => {
+    if (pressed.isConnected) {
+      if (looks > 0 && document.activeElement === pressed) followFocus(pressed, changed, looks - 1);
+    } else if (document.activeElement === document.body) changed()?.focus();
+  }, 100);
+}
+
+/**
+ * Runs one action at a time, and holds its error until the next try. `run` answers whether it worked.
+ * The button may be gone afterwards, and the keyboard focus with it. Then `changed` gets the focus: what the action changed.
+ */
+export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>, changed?: () => HTMLElement | null) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const run = async (...args: A) => {
-    if (busy) return;
+  const run = async (...args: A): Promise<boolean> => {
+    if (busy) return false;
+    const pressed = document.activeElement;
     setBusy(true);
     setError(null);
     try {
       await action(...args);
+      return true;
     } catch (problem) {
       setError((problem as Error).message);
+      return false;
     } finally {
       setBusy(false);
+      if (pressed && changed) followFocus(pressed, changed);
     }
   };
   return { run, busy, error };

@@ -2,7 +2,7 @@ import { isId, readMatch, route } from '@/lib/api';
 import { database } from '@/lib/db';
 import { countTurnedDown, listEvents, type EventFilter } from '@/lib/events';
 
-const STATES = ['open', 'needs_you', 'accepted', 'extra_failed', 'dismissed'];
+const STATES = ['open', 'needs_you', 'accepted', 'late', 'extra_failed', 'dismissed'];
 
 export const GET = route(async ({ request, workspace }) => {
   const query = new URL(request.url).searchParams;

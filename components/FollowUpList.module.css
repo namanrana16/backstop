@@ -52,7 +52,7 @@
   font-weight: 560;
 }
 
-.ledger tbody th span {
+.ledger tbody th > span {
   display: block;
   font-weight: 400;
   overflow-wrap: break-word;

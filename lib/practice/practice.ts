@@ -1,6 +1,8 @@
 import type pg from 'pg';
 import { Problem } from '../api';
 import { adapters } from '../sources';
+import { BURST_EVERY_SECONDS, PRACTICE_MODE_MINUTES } from '../engine/policy';
+import { count } from '../sentence';
 import type { PracticeMode, SourceKind } from '../types';
 import type { Workspace } from '../now';
 import { buildSample, CUSTOMERS, randomSample, type Sample, type SampleKind } from './payloads';
@@ -8,7 +10,6 @@ import { buildSample, CUSTOMERS, randomSample, type Sample, type SampleKind } fr
 // The practice store. Samples travel as signed HTTP requests to the same public address real senders
 // use, so what a visitor tries is what Riya would get.
 
-const MODE_LASTS = '30 minutes';
 const OUTAGE_SECONDS = 20;
 const OUTAGE_EVENTS = 8;
 
@@ -69,16 +70,36 @@ async function sendSpread(pool: pg.Pool, workspace: Workspace, samples: Sample[]
   return { sent: samples.length, accepted: results.flatMap(({ id }) => id ?? []), refused };
 }
 
-export function sendOne(pool: pg.Pool, workspace: Workspace, kind: SampleKind, publicUrl: string) {
-  return sendSpread(pool, workspace, [buildSample(kind)], 0, publicUrl);
+/** For a store that has had no customer yet: the one the front page tells about. */
+async function openingStory(pool: pg.Pool, workspaceId: string) {
+  const { rowCount } = await pool.query(`select from events where workspace_id = $1 and customer_name is not null limit 1`, [workspaceId]);
+  return rowCount ? undefined : { customer: CUSTOMERS[0]!, orderNumber: 1042 };
+}
+
+export async function sendOne(pool: pg.Pool, workspace: Workspace, kind: SampleKind, publicUrl: string) {
+  return sendSpread(pool, workspace, [buildSample(kind, await openingStory(pool, workspace.id))], 0, publicUrl);
 }
 
 /** 100 events in 10 seconds, then a count of how many of the accepted ones are really in the database. */
 export async function sendBurst(pool: pg.Pool, workspace: Workspace, publicUrl: string) {
-  const report = await sendSpread(pool, workspace, Array.from({ length: 100 }, randomSample), 9.5, publicUrl);
+  await takeBurst(pool, workspace.id);
+  const story = await openingStory(pool, workspace.id);
+  const samples = Array.from({ length: 100 }, (_, index) => (story && index === 0 ? buildSample('payment', story) : randomSample()));
+  const report = await sendSpread(pool, workspace, samples, 9.5, publicUrl);
   const { rows } = await pool.query<{ saved: number }>(
     `select count(*)::int as saved from events where workspace_id = $1 and id = any($2::uuid[])`, [workspace.id, report.accepted]);
   return { sent: report.sent, accepted: report.accepted.length, saved: rows[0]!.saved, refused: report.refused };
+}
+
+/** One press at a time, and not again at once. The update is the check, so two presses together can't both pass. */
+async function takeBurst(pool: pg.Pool, workspaceId: string) {
+  const again = `burst_at + make_interval(secs => $2)`;
+  const { rowCount } = await pool.query(
+    `update workspaces set burst_at = now() where id = $1 and (burst_at is null or ${again} <= now())`, [workspaceId, BURST_EVERY_SECONDS]);
+  if (rowCount) return;
+  const { rows } = await pool.query<{ wait: number }>(
+    `select greatest(1, ceil(extract(epoch from ${again} - now())))::int as wait from workspaces where id = $1`, [workspaceId, BURST_EVERY_SECONDS]);
+  throw new Problem(429, `You sent 100 events a moment ago. You can again in ${count(rows[0]?.wait ?? 1, 'second')}.`);
 }
 
 /** Riya's morning in 20 seconds: customers pay and order while the Orders app is down. */
@@ -89,8 +110,10 @@ export async function simulateOutage(pool: pg.Pool, workspace: Workspace, public
     [workspace.id, OUTAGE_SECONDS],
   );
   if (!rowCount) throw new Problem(409, 'There is no app to take down.');
-  const first = 1000 + Math.floor(Math.random() * 8000);
+  const story = await openingStory(pool, workspace.id);
+  const first = story?.orderNumber ?? 1000 + Math.floor(Math.random() * 8000);
   const customers = [...CUSTOMERS].sort(() => Math.random() - 0.5);
+  if (story) customers.sort((a, b) => Number(b === story.customer) - Number(a === story.customer));
   const samples = Array.from({ length: OUTAGE_EVENTS }, (_, index) =>
     // A payment, then the order it belongs to, for each customer in turn.
     buildSample(index % 2 ? 'order' : 'payment', { customer: customers[index >> 1], orderNumber: first + (index >> 1) }),
@@ -101,9 +124,9 @@ export async function simulateOutage(pool: pg.Pool, workspace: Workspace, public
 /** A mode ends by itself, so nothing keeps failing after a visitor leaves. */
 export async function setMode(pool: pg.Pool, workspaceId: string, appId: string, mode: PracticeMode) {
   const { rowCount } = await pool.query(
-    `update apps set practice_mode = $3, practice_until = now() + interval '${MODE_LASTS}'
+    `update apps set practice_mode = $3, practice_until = now() + make_interval(mins => $4)
      where id = $1 and workspace_id = $2 and practice_mode is not null`,
-    [appId, workspaceId, mode],
+    [appId, workspaceId, mode, PRACTICE_MODE_MINUTES],
   );
   if (!rowCount) throw new Problem(404, 'There is no such practice app.');
 }

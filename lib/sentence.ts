@@ -240,6 +240,42 @@ export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending' | 'heldSinc
   return seconds < 1 ? now : `${next} ${duration(seconds)}.`;
 }
 
+export interface EndedHold {
+  about: string;
+  holds: number;
+  /** All of them together. */
+  seconds: number;
+  /** The events that waited, and how each ended. */
+  events: number;
+  accepted: number;
+  rejected: number;
+  open: number;
+  /** 0 as well when it is an app whose customers wouldn't notice. */
+  customers: number;
+}
+
+/** The message after an outage that healed by itself. It asks nothing of her, but says whom it touched. */
+export function holdSummary({ about, holds, seconds, events, accepted, rejected, open, customers }: EndedHold): string {
+  const long = holds === 1 ? `for ${duration(seconds)}` : `${holds} times, ${duration(seconds)} in all`;
+  const touched = customers === 0 ? '' : customers === 1
+    ? ' 1 customer was affected and is on the follow-up list.'
+    : ` ${count(customers, 'customer')} were affected: they are on the follow-up list.`;
+  return `${about} is back. It was on hold ${long}. ${whatWaited(events, accepted, rejected, open)}${touched}`;
+}
+
+function whatWaited(events: number, accepted: number, rejected: number, open: number): string {
+  if (accepted === events) {
+    return `${events === 1 ? 'The event that waited is' : events === 2 ? 'Both events that waited are' : `All ${count(events, 'event')} that waited are`} accepted now.`;
+  }
+  const parts = ([
+    [accepted, 'is accepted', 'are accepted'],
+    [rejected, 'was turned down and needs you', 'were turned down and need you'],
+    [open, 'is still on its way', 'are still on their way'],
+  ] as const).filter(([n]) => n > 0).map(([n, one, many]) => (events === 1 ? one : `${n.toLocaleString('en')} ${n === 1 ? one : many}`));
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  return events === 1 ? `The event that waited ${list}.` : `Of ${count(events, 'event')} that waited, ${list}.`;
+}
+
 /** The text sent to Riya's message address. It has to make sense on its own, in a phone notification. */
 export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null; proven?: boolean | null }): string {
   const { kind, closing, about, last_status: status, count: n, rejected = 0 } = message;

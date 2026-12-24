@@ -1,14 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { FollowUpList } from '@/components/FollowUpList';
 import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
+import { Question, useQuestion } from '@/components/Question';
 import { useStore } from '@/components/Shell';
 import { alertMessage, alsoHeld, count, describe, heldDetail, heldText, workerPaused, type Sentence } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
+
+/** Where the keyboard goes when the button it was on has done its work and is gone. */
+const SENTENCE = 'sentence';
 
 export default function NowPage() {
   const { now } = useStore();
@@ -36,7 +40,7 @@ function Lead({ now, sentence }: { now: NowView; sentence: Sentence }) {
   const alert = now.alerts.find((candidate) => candidate.id === sentence.alertId);
   return (
     <section className={`${styles.lead} ${styles[sentence.tone]}`} aria-label="How things are">
-      <h1 aria-live="polite">{sentence.text}</h1>
+      <h1 id={SENTENCE} tabIndex={-1} aria-live="polite">{sentence.text}</h1>
       {alert?.said && (
         <p className={styles.detail}>
           Its answer: <q>{alert.said}</q>
@@ -99,28 +103,28 @@ function AppAction({ kind, app, act, primary }: { kind: AlertView['kind']; app: 
   return null;
 }
 
-/** Send them all again, or say they are dealt with. The second one asks first, about exactly the list she saw. */
+/**
+ * Send them all again, or say they are dealt with. The second one asks first. It is about those she saw when she
+ * pressed it, and stays so if another one is turned down meanwhile.
+ */
 function TurnedDownActions({ app, act, primary }: { app: AppView; act: Reported; primary?: boolean }) {
-  const [asked, setAsked] = useState<string | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const leave = () => {
-    setAsked(null);
-    // The button is back only after this render.
-    requestAnimationFrame(() => opener.current?.focus());
-  };
+  const { asked, ask, leave, opener } = useQuestion<{ asOf: string; events: number }>();
   const version = app.rejectionVersion;
   const one = app.needsYou === 1;
-  if (asked === version) {
+  if (asked) {
+    const single = asked.events === 1;
+    const since = app.needsYou - asked.events;
+    const handled = async () => {
+      if (await act.run(`/apps/${app.id}/dismiss-all`, { asOf: asked.asOf })) leave();
+    };
     return (
-      <div className={styles.ask} role="group" aria-label="Handled?">
-        <p>
-          We&apos;ll stop sending {one ? 'this event' : `these ${app.needsYou} events`} to {app.name} and take {one ? 'it' : 'them'} off your lists. Every try stays on record, and you can still send {one ? 'it' : 'any of them'} again from Events.
-        </p>
-        <Button primary busy={act.busy} onClick={() => act.run(`/apps/${app.id}/dismiss-all`, { version })}>
-          {one ? "Yes, it's handled" : "Yes, they're handled"}
-        </Button>
-        <Button autoFocus onClick={leave}>Not yet</Button>
-      </div>
+      <Question
+        className={styles.ask} label="Handled?" busy={act.busy} onYes={handled} onNo={leave}
+        yes={single ? "Yes, it's handled" : "Yes, they're handled"} no="Not yet"
+      >
+        We&apos;ll stop sending {single ? 'this event' : `these ${asked.events} events`} to {app.name} and take {single ? 'it' : 'them'} off your lists. Every try stays on record, and you can still send {single ? 'it' : 'any of them'} again from Events.
+        {since > 0 && ` ${since} more ${since === 1 ? 'was turned down since. That one stays.' : 'were turned down since. Those stay.'}`}
+      </Question>
     );
   }
   return (
@@ -128,7 +132,7 @@ function TurnedDownActions({ app, act, primary }: { app: AppView; act: Reported;
       <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`, { version })}>
         {one ? 'Send it again' : `Send all ${app.needsYou} again`}
       </Button>
-      <Button ref={opener} busy={act.busy} onClick={() => setAsked(version)}>{one ? "I've handled this" : "I've handled these"}</Button>
+      <Button ref={opener} busy={act.busy} onClick={() => ask({ asOf: app.rejectedAsOf!, events: app.needsYou })}>{one ? "I've handled this" : "I've handled these"}</Button>
     </div>
   );
 }
@@ -148,7 +152,7 @@ function useReported() {
     if (sent !== undefined && path.endsWith('send-all-again')) setReport(sent ? `${count(sent, 'event')} back in line.` : changed);
     if (dismissed !== undefined) setReport(dismissed ? `${count(dismissed, 'event')} marked as handled.` : changed);
     await refresh();
-  });
+  }, () => document.getElementById(SENTENCE));
   return { ...action, report };
 }
 

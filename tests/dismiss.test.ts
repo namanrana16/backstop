@@ -180,12 +180,26 @@ describe('everything an app turned down', () => {
     const store = await createStore(pool);
     await turnedDown(store, 'evt_1');
     await turnedDown(store, 'evt_2');
-    const { rejectionVersion } = (await now(store)).apps[0]!;
-    await turnedDown(store, 'evt_3');
-    expect(await dismissAll(pool, store.workspaceId, store.orders, rejectionVersion)).toBe(0);
-    expect(await dismissAll(pool, store.workspaceId, store.orders, (await now(store)).apps[0]!.rejectionVersion)).toBe(3);
+    const seen = (await now(store)).apps[0]!.rejectedAsOf!;
+    const late = await turnedDown(store, 'evt_3');
+    expect(await dismissAll(pool, store.workspaceId, store.orders, seen)).toBe(2);
+    expect((await deliveryOf(pool, late.event_id, store.orders)).state).toBe('needs_you');
+    expect(await openAlerts('turned_down')).toHaveLength(1);
+    expect(await dismissAll(pool, store.workspaceId, store.orders, seen)).toBe(0);
+    expect(await dismissAll(pool, store.workspaceId, store.orders, (await now(store)).apps[0]!.rejectedAsOf!)).toBe(1);
     expect(await openAlerts('turned_down')).toEqual([]);
-    expect((await headline(store)).tone).toBe('calm');
+    expect(await headline(store)).toMatchObject({ tone: 'calm' });
+    expect((await now(store)).apps[0]!.rejectedAsOf).toBeNull();
+  });
+
+  test('one she sent again meanwhile, and that was turned down again, is not on that list', async () => {
+    const store = await createStore(pool);
+    const [first] = [await turnedDown(store, 'evt_1'), await turnedDown(store, 'evt_2')];
+    const seen = (await now(store)).apps[0]!.rejectedAsOf!;
+    await sendAgain(pool, store.workspaceId, first.id, first.tried_text);
+    await drain(pool, store.orders, 422);
+    expect(await dismissAll(pool, store.workspaceId, store.orders, seen)).toBe(1);
+    expect((await deliveryOf(pool, first.event_id, store.orders)).state).toBe('needs_you');
   });
 
   test('leaves waiting events, other apps and other stores alone', async () => {
@@ -194,9 +208,9 @@ describe('everything an app turned down', () => {
     await drain(pool, store.orders, 422);
     await drain(pool, store.analytics, 422);
     const waiting = await sendEvent(pool, store);
-    const version = (await now(store)).apps[0]!.rejectionVersion;
-    expect(await dismissAll(pool, stranger.workspaceId, store.orders, version)).toBe(0);
-    expect(await dismissAll(pool, store.workspaceId, store.orders, version)).toBe(1);
+    const seen = (await now(store)).apps[0]!.rejectedAsOf!;
+    expect(await dismissAll(pool, stranger.workspaceId, store.orders, seen)).toBe(0);
+    expect(await dismissAll(pool, store.workspaceId, store.orders, seen)).toBe(1);
     expect((await now(store)).apps).toMatchObject([{ needsYou: 0, open: 1 }, { needsYou: 1 }]);
     expect((await deliveryOf(pool, waiting, store.orders)).state).toBe('waiting');
   });

@@ -5,9 +5,11 @@ import useSWR from 'swr';
 import type { SampleKind } from '@/lib/practice/payloads';
 import type { PracticeMode, SourceKind } from '@/lib/types';
 import type { AppView } from '@/lib/view';
+import { PRACTICE_MODE_MINUTES } from '@/lib/engine/policy';
 import { Button } from './Button';
 import { clock, request, retryOptions, useAction } from './live';
 import styles from './Panel.module.css';
+import { Question, useQuestion } from './Question';
 import { useStore } from './Shell';
 
 type Tab = 'practice' | 'connect';
@@ -59,8 +61,11 @@ function Practice() {
   const [report, setReport] = useState('');
   // How many events there were when the burst began, so its progress is counted and not guessed.
   const [before, setBefore] = useState(0);
-  const post = async <T,>(path: string, body?: unknown) => {
+  // Only the latest press has something to say. An old error would hide that the next one worked.
+  const [latest, setLatest] = useState<'outage' | 'send' | 'burst' | 'reset'>('send');
+  const post = async <T,>(path: typeof latest, body?: unknown) => {
     setReport('');
+    setLatest(path);
     const result = await request<T>(`${api}/practice/${path}`, { method: 'POST', body });
     await refresh();
     return result;
@@ -83,8 +88,9 @@ function Practice() {
     await post('reset');
     setReport('Emptied. The addresses are the same.');
   });
+  const { asked, ask, leave, opener } = useQuestion<true>();
   const busy = modes.saving || outage.busy || burst.busy || one.busy || reset.busy;
-  const error = outage.error ?? burst.error ?? one.error ?? reset.error;
+  const { error } = { outage, send: one, burst, reset }[latest];
 
   return (
     <>
@@ -131,10 +137,19 @@ function Practice() {
       </section>
 
       <section>
-        <Button busy={busy} onClick={reset.run}>
-          Start over
-        </Button>
-        <p className="small">Deletes every event in this practice store.</p>
+        {asked ? (
+          <Question
+            className={styles.ask} label="Start over?" yes="Yes, delete them" no="Keep them" busy={busy} onNo={leave}
+            onYes={async () => { if (await reset.run()) leave(); }}
+          >
+            This deletes every event in this practice store, for everyone who has its link. The addresses stay the same.
+          </Question>
+        ) : (
+          <>
+            <Button ref={opener} busy={busy} onClick={() => ask(true)}>Start over</Button>
+            <p className="small">Deletes every event in this practice store.</p>
+          </>
+        )}
       </section>
     </>
   );
@@ -145,7 +160,7 @@ const withoutLink = (text: string) => text.replace(/\s*https?:\/\/\S+\/w\/\S+$/,
 
 const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'working', label: 'Working', next: '' },
-  { mode: 'failing', label: 'Failing (503)', next: 'Now send something. We keep trying until you switch it back, or it recovers by itself after 30 minutes.' },
+  { mode: 'failing', label: 'Failing (503)', next: `Now send something. We keep trying until you switch it back, or it recovers by itself after ${PRACTICE_MODE_MINUTES} minutes. You’re told if an event has waited 30.` },
   { mode: 'slow', label: 'Slow (8 seconds)', next: 'Now send something. It gets there, and the other app doesn’t wait for it.' },
   { mode: 'turning_down', label: 'Turning events down (422)', next: 'Now send something. It will need you, and you can send it again.' },
   { mode: 'refusing', label: 'Refusing (401)', next: 'Now send something. You’ll be told in about 10 seconds.' },

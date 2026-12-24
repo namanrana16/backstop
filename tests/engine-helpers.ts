@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import type pg from 'pg';
 import { claim, finish } from '@/lib/engine/lane';
+import { dueMessages } from '@/lib/engine/messages';
 import { receive } from '@/lib/engine/receive';
 import type { Store } from './helpers';
 
@@ -86,6 +87,11 @@ export async function startHold(pool: pg.Pool, store: Store, appId = store.order
   await answer(pool, await claim(pool, appId), status);
   if (!(await appRow(pool, appId)).held_at) throw new Error('three failures from three events did not hold the lane');
   return events;
+}
+
+/** Sends every message that is due, and waits for all of them. */
+export async function sendMessages(pool: pg.Pool, site: string): Promise<void> {
+  await Promise.all((await dueMessages(pool, site)).map((send) => send()));
 }
 
 /* Reading the database */

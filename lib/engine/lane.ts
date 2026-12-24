@@ -193,12 +193,11 @@ export function dismiss(pool: pg.Pool, workspaceId: string, deliveryId: string):
   });
 }
 
-/** The same for everything the app turned down, if the list is still the one she saw. */
-export function dismissAll(pool: pg.Pool, workspaceId: string, appId: string, version: string): Promise<number> {
+/** The same for everything the app had turned down when she looked. `asOf` is the newest of those, as in `sendTheseAgain`. */
+export function dismissAll(pool: pg.Pool, workspaceId: string, appId: string, asOf: string): Promise<number> {
   return transaction(pool, async (db) => {
     if (!(await belongsTo(db, appId, workspaceId))) return 0;
-    return drop(db, appId, `state = 'needs_you' and accepted_at is null
-      and exists (select 1 from apps where id = $1 and rejection_version::text = $2)`, [version]);
+    return drop(db, appId, `state = 'needs_you' and accepted_at is null and last_failed_at <= $2::timestamptz`, [asOf]);
   });
 }
 

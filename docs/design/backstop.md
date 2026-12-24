@@ -81,9 +81,11 @@ Two screens, an event page and one panel.
 
 **Now.** The sentence. Cards that need her. One row per app, with its state and next try. The follow-up list.
 
-**Events.** Newest first, 50 at a time. Filter by app, state and when an event **arrived** here (`received_at`), which is not when it was delivered or failed. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name. Times are picked in her own time zone. The address keeps the exact moment, so a link means the same to someone elsewhere. "To 09:20" means before 09:21, so nothing in the last minute is dropped. A time without a zone is refused, never taken for UTC. When clocks go back, the repeated hour means its first pass. With one app and Needs you chosen, the page offers to send exactly these events again.
+**Events.** Newest first, 50 at a time. Filter by app, state ("Accepted late" is one of them, and means the same as in section 6: in the last 7 days) and when an event **arrived** here (`received_at`), which is not when it was delivered or failed. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name. Times are picked in her own time zone. The address keeps the exact moment, so a link means the same to someone elsewhere. "To 09:20" means before 09:21, so nothing in the last minute is dropped. A time without a zone is refused, never taken for UTC. When clocks go back, the repeated hour means its first pass. With one app and Needs you chosen, the page offers to send exactly these events again.
 
-**Event.** A readable summary, one timeline per app with the last 100 attempts and a count of all, the payload (fetched only when opened, with size, copy and wrap), the headers. "Send again" per app.
+**Event.** A readable summary, one timeline per app with the last 100 attempts and a count of all, the payload (fetched only when opened, with size, copy and wrap), the headers. "Send again" per app. While the event waits, "Try Orders app now": it does what "Try now" does on Now, for everything that app is waiting for, so it names the app and not the event.
+
+**Names come from outside.** A customer's name may be written from right to left, or be 300 letters long. It keeps its own direction without moving the order number beside it, and takes at most 3 lines.
 
 **Practice panel.** Reachable from every screen. A side panel on a laptop; a half-height sheet on a phone, so the sentence stays visible and is seen to change. Its second page, "Use your own script", holds the receiving addresses, a `curl` example, and how an app should check signatures and ignore repeats.
 
@@ -123,7 +125,8 @@ Senders choose what is in an event, so no content may break a page. The payload 
 | Refresh | Old data stays. Nothing flickers |
 | Refresh fails | "Can't reach Backstop. This is how things stood at 08:41. Trying again." Old data stays |
 | The browser is offline | "You're offline. This is how things stood at 08:41. It updates by itself when you're back." At once: a browser that is offline stops asking, so no refresh ever fails |
-| Any button | Disabled with its own progress text ("Sending 100: 40 of 100") |
+| Any button | Disabled with its own progress text ("Sending 100: 40 of 100"). If the button is gone afterwards, the keyboard focus goes to what it changed: the sentence, or the app on the event page |
+| A question ("Not yet", "Leave it") | The safe answer has the focus, and `Esc` gives it. The question stays while the page refreshes |
 | No results | "No event matches 'priya'. Search covers customer, order and event id." |
 | One page breaks | "This page couldn't be shown." The header, the other pages and the practice panel keep working. "Load it again" reloads the page, and there are links to the others |
 | Unknown workspace link | "This workspace doesn't exist or was cleared. Start a new one." |
@@ -197,7 +200,18 @@ Each card says what we know, what to do, and has the button for it. For events t
 
 "Nothing is overdue any more" also says how many events the app turned down, because an app can come back only to say no. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
 
-A hold is recorded in the same table so the page can say "down from 02:14 to 02:34", but a hold alone asks nothing of her: `held` rows make no card and send no message.
+A hold is recorded in the same table so the page can say "down from 02:14 to 02:34", but a hold alone asks nothing of her: `held` rows make no card, and nothing is sent while one lasts.
+
+**A hold of 5 minutes or more is told once, when it is over.** Otherwise the 20-minute outage in the brief would end without a word, and she would only learn whom to write to by opening the page. "Orders app is back. It was on hold for 20 minutes. All 40 events that waited are accepted now. 12 customers were affected: they are on the follow-up list."
+
+- It counts the events that waited while the app was on hold. Not what she handled herself, and not what was turned down before.
+- It goes out once all of them are settled, or 10 minutes after the hold ended, and then says how many are still on their way. Never while the app is on hold again, or refuses.
+- At most one an hour for each app. Holds that end in between are told together: "It was on hold 3 times, 41 minutes in all."
+- Customers are counted as in section 6, and only for apps they notice.
+- If an outage lasted over 30 minutes she gets this as well as "Nothing is overdue any more". That one says it is over. This one says whom it touched.
+- A hold that ended over 3 hours ago isn't news. It stays on Now, and so does everything in the message. So if it can't be sent, it is tried for an hour like any other, and the page doesn't mention that it failed.
+
+**A message address that hangs holds up nobody else.** Each message is sent by itself, with its own 10 s, and the next ones are chosen every second meanwhile.
 
 ### 5.5 Sending again
 
@@ -207,7 +221,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 | **Send all again**, per app | Every delivery that needs her for that app |
 | **Send these again**, on Events with one app and Needs you chosen | The part of that list which the search and the times match, on every page. The oldest 1,000 at most |
 | **I've handled this**, one event to one app | A delivery that needs her, or one still waiting. It becomes `dismissed`: we stop sending it |
-| **I've handled these**, per app | Every delivery that needs her for that app |
+| **I've handled these**, per app | Every delivery that needed her for that app when she pressed it |
 | **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due. Off while the app has asked us to wait (429) |
 
 **Why she can dismiss.** If she fixes an order by hand, its event would otherwise keep the headline red for ever. "Never give up on an event" binds us, not her. So both buttons ask first. Dismissing keeps every try on record, takes the event out of the headline, the counts, the alerts and the follow-up list, and "Send again" undoes it. It is refused while the event is being sent, because the app may be about to say yes. If a late yes arrives anyway, the event becomes accepted, since the app has it. An extra copy of something already accepted goes back to accepted. When nothing is left waiting for a refusing app, that alert closes too, with no message: she did it herself. A hold with nothing left behind it ends without a record, because the app never came back.
@@ -216,7 +230,7 @@ The answer shows the number actually put back in line. A delivery being sent rig
 
 **What "Send these again" covers.** Deliveries in state `needs_you` that the app never accepted. An app gets there by answering 4xx, except 408, 423, 425, 429 and 499, which mean later, and 401, 402, 403, 404, 405, 410 and 421, which mean it is set up wrong. A 409 gets there too, but after a try that got no answer only once it has been tried 3 more times. Everything else is left alone: `accepted`, `dismissed`, `waiting`, `sending`, and an extra copy that failed after an earlier yes.
 
-**New failures while she reads.** The page gets the count together with the moment the newest of them was turned down, and the button gives that moment back. Those moments are taken while the lane is locked, so nothing unseen can have an earlier one. What was turned down later isn't sent, and doesn't stop the press either. Otherwise "from 09:00, no end" could never be sent while the app is still turning things down. "Send all again" on Now is stricter: if anything new was turned down, it sends nothing and asks her to look again.
+**New failures while she reads.** The page gets the count together with the moment the newest of them was turned down, and the button gives that moment back. Those moments are taken while the lane is locked, so nothing unseen can have an earlier one. What was turned down later isn't sent, and doesn't stop the press either. Otherwise "from 09:00, no end" could never be sent while the app is still turning things down. "I've handled these" works the same way. Its question stays open if another event is turned down meanwhile, still about the ones she saw, and leaves the new one alone. "Send all again" on Now is stricter: if anything new was turned down, it sends nothing and asks her to look again.
 
 **Why at most 1,000.** A lane sends the oldest first, and these are older than a payment arriving now. They should be: those customers have waited longer. But at 10 a second, 1,000 hold up the new payment for 100 seconds, and for nearly 7 minutes if the app needs 2 seconds for each. The button then says "Send the oldest 1,000 of 3,200", and she can press again for the next ones. If two people press at once, the second press takes those next ones too. No event goes twice. Putting them back in line takes under 100 ms with 50,000 events, and receiving doesn't wait for it.
 
@@ -317,11 +331,15 @@ The first page has one button, "Open a practice store". It creates a workspace a
 | Send one | Payment succeeded, checkout completed, order updated, push. One push is about 40 KB |
 | Send 100 in 10 seconds | Then "100 sent, 100 saved, 0 missing", counted in the database |
 | Orders app / Analytics app | Working · Failing (503) · Slow (8 s, then accepts) · Turning events down (422) · Refusing (401) |
-| Start over | Empties the workspace |
+| Start over | Asks first, then empties the workspace |
 
-Under the switches, say what will happen: "Now send something. We keep trying until you switch it back, or it recovers by itself after 30 minutes." For 422: "Now send something. It will need you, and you can send it again."
+Under the switches, say what will happen: "Now send something. We keep trying until you switch it back, or it recovers by itself after 45 minutes. You're told if an event has waited 30." For 422: "Now send something. It will need you, and you can send it again."
 
-A mode ends by itself 30 minutes after it was set, so nothing keeps failing after a visitor leaves. Samples are real signed requests to the same public addresses real senders use. The Custom source takes any JSON without a signature. All names are made up.
+A mode ends by itself 45 minutes after it was set, so nothing keeps failing after a visitor leaves. Not 30: "overdue" begins then, and nobody could have seen it.
+
+The first sample with a customer in it is Kavya Shah's order #1042, because the front page tells her story.
+
+100 events at once work once every 30 seconds for each store. A second press sooner says how long to wait. Samples are real signed requests to the same public addresses real senders use. The Custom source takes any JSON without a signature. All names are made up.
 
 ## 8. Look and feel
 
@@ -408,7 +426,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 
 | Table | Columns |
 |---|---|
-| `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, last_seen_at, created_at |
+| `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, burst_at, last_seen_at, created_at |
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
 | `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
@@ -423,7 +441,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 ## 12. Receiving an event
 
 1. Find the source by token. Unknown: 404.
-2. Read the raw bytes. Over 4 MB: count it in `too_large`, answer 413. Vercel refuses above 4.5 MB before our code runs, and GitHub can send 25 MB: a known problem to list in the README.
+2. Read the raw bytes. Over 4 MB: count it in `too_large`, answer 413. If `Content-Length` says so, without reading any of it. Otherwise reading stops at 4 MB, because that header may be missing or wrong. Vercel refuses above 4.5 MB before our code runs, and GitHub can send 25 MB: a known problem to list in the README.
 3. Check the signature over the raw bytes, comparing in constant time. Bad: count it in `bad_signatures`, answer 401. Nothing is stored, so a forged request can't block the real event.
 4. Work out the event's id: Stripe `id` in the body, Shopify `X-Shopify-Webhook-Id`, GitHub `X-GitHub-Delivery`, Custom `Idempotency-Key`. **With none, use a random key.** Never a hash of the body: two identical bodies can be two real events.
 5. Read type, customer and order inside a try/catch. Remove NUL characters and broken surrogates from every value taken from outside, or Postgres refuses the row and the event is lost on every retry. Failing to understand an event must never stop it being saved.
@@ -475,7 +493,7 @@ One process, one loop, once a second:
 1. Update the heartbeat.
 2. Ask in one query which apps have work: not held, with a due delivery (waiting and due, or sending with an expired lease); or held, with `next_probe_at` passed. Skip apps inside `resume_after`.
 3. Start a turn for each, without waiting for the others. An app whose last turn is still running is skipped.
-4. Close turned-down alerts with nothing left behind them. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes.
+4. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes and from each other.
 5. Once an hour, delete practice workspaces not visited for 7 days. Loading Now sets `last_seen_at`.
 
 If the database goes away, reconnect with growing waits up to 30 s and carry on. The process must not exit.
@@ -600,10 +618,13 @@ An app's own secret has nowhere else to be read, so Connect does show it, and hi
 | `POST /api/w/:ws/deliveries/:id/send-again` | Body `{ lastTriedAt }`. Does nothing if that has moved on, or while sending |
 | `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Takes the version of the list she saw. Returns the number |
 | `POST /api/w/:ws/apps/:id/send-these-again` | Body `{ asOf, q, from, to }`, `asOf` as the list gave it. Those that match and were turned down no later than `asOf`, the oldest 1,000. Returns the number |
-| `POST /api/w/:ws/deliveries/:id/dismiss`, `POST /api/w/:ws/apps/:id/dismiss-all` | "I've handled this", and the same for everything the app turned down. The second takes the version of the list she saw. Both return the number |
+| `POST /api/w/:ws/deliveries/:id/dismiss`, `POST /api/w/:ws/apps/:id/dismiss-all` | "I've handled this", and the same for everything the app turned down. The second takes `{ asOf }`, when the newest one she saw was turned down. Both return the number |
 | `POST /api/w/:ws/apps/:id/try-now` | Clears `resume_after`; probe or due now |
 | `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
 | `POST /practice/app/:id`, `POST /practice/inbox/:ws` | The practice apps and inbox |
+| `GET /api/health` | For a monitor outside. 200 if the worker was heard from in the last 60 s, otherwise 503, also when the database can't be reached. Says nothing else: anyone can ask |
+
+The worker sends the alerts, so it can't report its own death. That is what `/api/health` is for. 60 s and not 20 as on the page, because a deploy may take that long and shouldn't wake anyone.
 
 ```
 npm run operator -- workspace "Riya's store"
@@ -651,6 +672,13 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 30. A relapse within the hour is told. An app that goes back and forth sends at most two openings and one all-clear in its first hour, and never an all-clear while it is refusing. Bad signatures followed by 24 quiet hours are never called fixed.
 31. A browser that is offline says so, and `/` typed in a field stays in it.
 32. A /64 is one visitor, two IPv4 addresses are two, however they are written. `Retry-After` of `1.5`, `-5` or nonsense, and a worker whose clock is an hour fast, wait the right time. Nothing under `/api/w/` may be cached. A NUL is never a 500 or a 503.
+33. A hold of 5 minutes or more is told once, after the events that waited are settled, with the right number of events and customers. Never while the app is on hold again, at most once an hour, and not for what she handled or what was turned down before it. A shorter one is never told.
+34. `/api/health` answers 200 only while the worker is heard from, and 503 without a word about why when it isn't or the database is gone.
+35. A message address that hangs delays no other message, not by a second.
+36. "Accepted late" lists exactly the events the number beside the app counts.
+37. "I've handled these" takes what she saw and leaves what was turned down after that.
+38. A second burst within 30 seconds is refused, also when both are pressed at once. A body over 4 MB is refused by its `Content-Length` before it is read, and at 4 MB if that header is missing or lies.
+39. A name written from right to left can't move the order number. The first customer in a practice store is Kavya Shah.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

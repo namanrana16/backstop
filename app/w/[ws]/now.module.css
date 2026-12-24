@@ -54,11 +54,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 0.75rem;
+  max-width: 38rem;
 }
 
 .ask p {
   flex-basis: 100%;
-  max-width: 38rem;
 }
 
 .message {

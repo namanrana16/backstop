@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { NEWEST_FAILURE } from './events';
 import { ACCEPTED_LATE, followUp } from './followup';
 import { RECORD_DAYS } from './engine/policy';
 import { alertCount, coolingDown, exhausted, rejectionSummary } from './engine/messages';
@@ -58,7 +59,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     `select a.id, a.name, a.colour, a.customers_notice, a.held_at, a.last_status, a.rejection_version,
             coalesce(a.resume_after > now(), false) as rate_limited,
             case when a.practice_mode is null then null when a.practice_until > now() then a.practice_mode else 'working' end as mode,
-            open.count as open, open.sending, open.oldest, settled.needs_you, settled.extra_failed, settled.dismissed, settled.late,
+            open.count as open, open.sending, open.oldest, settled.needs_you, settled.rejected_as_of, settled.extra_failed, settled.dismissed, settled.late,
             greatest(case when a.held_at is not null then a.next_probe_at else open.next_try end, a.resume_after) as next_try,
             hold.opened_at as hold_from, hold.closed_at as hold_to
      from apps a
@@ -68,6 +69,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
        from deliveries where app_id = a.id and state in ('waiting', 'sending')) open
      cross join lateral (
        select (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is null)::int as needs_you,
+              (select ${NEWEST_FAILURE} from deliveries d where d.app_id = a.id and d.state = 'needs_you' and d.accepted_at is null) as rejected_as_of,
               (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is not null)::int as extra_failed,
               (select count(*) from deliveries where app_id = a.id and state = 'dismissed')::int as dismissed,
               (select count(*) from deliveries d where d.app_id = a.id and ${ACCEPTED_LATE})::int as late) settled
@@ -91,6 +93,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     extraFailed: row.extra_failed,
     dismissed: row.dismissed,
     rejectionVersion: row.rejection_version,
+    rejectedAsOf: row.rejected_as_of,
     rateLimited: row.rate_limited,
     oldestOpen: row.oldest?.toISOString() ?? null,
     nextTry: row.next_try?.toISOString() ?? null,

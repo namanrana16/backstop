@@ -96,7 +96,7 @@ const LINES: Record<string, Line> = {
   'POST deliveries/[id]/dismiss': { route: dismiss, stranger: { dismissed: 0 }, id: ofDelivery },
   'POST apps/[id]/send-all-again': { route: sendAllAgain, stranger: { sent: 0 }, id: ofApp, body: version },
   'POST apps/[id]/send-these-again': { route: sendTheseAgain, stranger: { sent: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
-  'POST apps/[id]/dismiss-all': { route: dismissAll, stranger: { dismissed: 0 }, id: ofApp, body: version },
+  'POST apps/[id]/dismiss-all': { route: dismissAll, stranger: { dismissed: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
   'POST apps/[id]/try-now': { route: tryNow, stranger: { sent: 0 }, id: ofApp },
   'PATCH practice/apps/[id]': { route: practiceApp, stranger: 404, id: ofApp, body: () => ({ mode: 'failing' }) },
   // These work on whatever store the link opens. So a stranger's works, on the stranger's own.
@@ -248,7 +248,7 @@ describe('a NUL character, which Postgres takes nowhere', () => {
     const store = await busyStore();
     expect((await call('GET now', `${store.token}\0`, store)).status).toBe(404);
     expect((await call('GET events/[id]', store.token, { ...store, event: '\0' })).status).toBe(404);
-    expect((await call('POST apps/[id]/dismiss-all', store.token, { ...store, version: '\0' })).status).toBe(400);
+    expect((await call('POST apps/[id]/send-all-again', store.token, { ...store, version: '\0' })).status).toBe(400);
     expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, lastTriedAt: '\0' })).status).toBe(400);
   });
 });

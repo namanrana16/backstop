@@ -2,11 +2,10 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { closeAppAlert, openAppAlert, sweepAlerts } from '@/lib/engine/alerts';
-import { sendMessages } from '@/lib/engine/messages';
 import { claim, dismiss, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
 import { receive } from '@/lib/engine/receive';
-import { answer as answerClaims, drain, json, sendEvent, sendEvents, stripeHeaders } from './engine-helpers';
+import { answer as answerClaims, drain, json, sendEvent, sendEvents, sendMessages, stripeHeaders } from './engine-helpers';
 import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();

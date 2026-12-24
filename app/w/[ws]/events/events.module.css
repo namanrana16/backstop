@@ -195,6 +195,12 @@
   outline-offset: -3px;
 }
 
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5ch;
+}
+
 .copies {
   display: grid;
   grid-auto-columns: 9.5rem;

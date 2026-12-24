@@ -33,13 +33,13 @@ test('late customers can be copied when nobody is outstanding', () => {
 });
 
 test('another order of the same customer has its own state beside it', () => {
-  expect(render({ people: [person({ others: [{ order: '#1001', state: 'accepted' }] })], outstanding: 1 })).toContain('#1001 accepted late');
+  expect(render({ people: [person({ others: [{ order: '#1001', state: 'accepted' }] })], outstanding: 1 })).toContain('<bdi>#1001</bdi> accepted late');
 });
 
 test('an event without an order number is not mixed up with an order that is fine', () => {
   const html = render({ people: [person({ orders: [], others: [{ order: '#1001', state: 'accepted' }] })], outstanding: 1 });
   expect(html).toContain('An event with no order number');
-  expect(html).toContain('#1001 accepted late');
+  expect(html).toContain('<bdi>#1001</bdi> accepted late');
 });
 
 test('says what happened to late events, not that nobody waits: a new one may be on its way', () => {
@@ -53,7 +53,7 @@ test('someone without an email is shown by name or order, and searched for by th
   expect(html).toContain('No email in the event');
   expect(html).toContain('href="/w/store/events?q=Kavya%20Shah"');
   expect(html).toContain('href="/w/store/events?q=%231042"');
-  expect(html).toContain('Order #1042');
+  expect(html).toContain('Order <bdi>#1042</bdi>');
 });
 
 test('a long list says how many it shows, and that the copy has everyone', () => {

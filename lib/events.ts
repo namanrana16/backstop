@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { ACCEPTED_LATE, TOOK_LONG } from './followup';
 import type { AttemptView, EventRow, EventView, TurnedDown } from './view';
 
 export const PAGE_SIZE = 50;
@@ -14,14 +15,14 @@ export interface EventMatch {
 
 export interface EventFilter extends EventMatch {
   app?: string;
-  state?: 'open' | 'needs_you' | 'accepted' | 'extra_failed' | 'dismissed';
+  state?: 'open' | 'needs_you' | 'accepted' | 'late' | 'extra_failed' | 'dismissed';
   /** The last event of the previous page. */
   before?: string;
 }
 
 const DELIVERIES = `
   select json_agg(json_build_object('appId', a.id, 'app', a.name, 'colour', a.colour, 'state', d.state,
-           'status', d.last_status, 'delayed', d.delayed, 'acceptedAt', d.accepted_at) order by a.created_at, a.id)
+           'status', d.last_status, 'late', d.accepted_at is not null and ${TOOK_LONG}, 'acceptedAt', d.accepted_at) order by a.created_at, a.id)
   from deliveries d join apps a on a.id = d.app_id where d.event_id = e.id`;
 
 /**
@@ -52,6 +53,7 @@ export async function listEvents(pool: pg.Pool, workspaceId: string, filter: Eve
            or ($3 = 'open' and d.state in ('waiting', 'sending'))
            or ($3 = 'needs_you' and d.accepted_at is null and d.state = 'needs_you')
            or ($3 = 'accepted' and d.accepted_at is not null)
+           or ($3 = 'late' and ${ACCEPTED_LATE})
            or ($3 = 'dismissed' and d.state = 'dismissed')
            or ($3 = 'extra_failed' and d.accepted_at is not null and d.state = 'needs_you'))))
        and ($4::uuid is null or (e.received_at, e.id) < (select received_at, id from events where id = $4 and workspace_id = $1))
@@ -70,11 +72,13 @@ export const TURNED_DOWN = `
   from deliveries d join events e on e.id = d.event_id and e.workspace_id = $2
   where d.app_id = $1 and d.state = 'needs_you' and d.accepted_at is null and ${matching(3)}`;
 
+/** As text, because JavaScript would drop the microseconds, and with them the newest one. */
+export const NEWEST_FAILURE = `to_char(max(d.last_failed_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
 /** How many, on all pages, and when the newest was turned down. "Send these again" gives `asOf` back, so it sends no later ones. */
 export async function countTurnedDown(pool: pg.Pool, workspaceId: string, appId: string, match: EventMatch): Promise<TurnedDown> {
   const { rows } = await pool.query<TurnedDown>(
-    // As text, because JavaScript would drop the microseconds, and with them the newest one.
-    `select count(*)::int as count, to_char(max(d.last_failed_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "asOf" ${TURNED_DOWN}`,
+    `select count(*)::int as count, ${NEWEST_FAILURE} as "asOf" ${TURNED_DOWN}`,
     [appId, workspaceId, ...matchValues(match)]);
   return rows[0]!;
 }

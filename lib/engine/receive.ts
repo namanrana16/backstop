@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { adapters } from '../sources';
-import type { Description } from '../sources/types';
+import type { Description, Incoming } from '../sources/types';
 import type { SourceKind } from '../types';
 import { ALL_PRACTICE_BYTES, PRACTICE_BYTES, PRACTICE_EVENTS } from './policy';
 
@@ -9,7 +9,8 @@ export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 export interface ReceiveRequest {
   token: string;
-  raw: Buffer;
+  /** Null when it was too large to read: see `readBody`. */
+  raw: Buffer | null;
   headers: Headers;
   now?: Date;
 }
@@ -24,6 +25,26 @@ interface Source {
   workspace_id: string;
   kind: SourceKind;
   secret: string | null;
+}
+
+/**
+ * The body as it came, or null once it is over the limit. What it says about its size saves reading it at all,
+ * but that may be missing or wrong. So never more than the limit is kept in memory.
+ */
+export async function readBody({ body, headers }: Request): Promise<Buffer | null> {
+  if (!body) return Buffer.alloc(0);
+  if (Number(headers.get('content-length')) > MAX_BODY_BYTES) {
+    await body.cancel();
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) return null; // Leaving the loop cancels the rest.
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
 }
 
 /** What the database says when there is no room. */
@@ -43,17 +64,18 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     if (!source) return refuse(404, 'No source has this address.');
 
     if (compressed(request.headers)) return refuse(415, 'Send the body uncompressed. Your app gets exactly these bytes, and could not read them.');
-    if (request.raw.length > MAX_BODY_BYTES) {
+    const { raw, headers } = request;
+    if (!raw || raw.length > MAX_BODY_BYTES) {
       await countTooLarge(pool, source.id);
       return refuse(413, 'Events can be at most 4 MB.');
     }
     const adapter = adapters[source.kind];
-    if (!adapter.verify(request, source.secret, request.now ?? new Date())) {
+    if (!adapter.verify({ raw, headers }, source.secret, request.now ?? new Date())) {
       await countBadSignature(pool, source.id);
       return refuse(401, "The signature doesn't match this source's secret.");
     }
-    const description = describe(source.kind, request);
-    const saved = await save(pool, source, request, description);
+    const description = describe(source.kind, { raw, headers });
+    const saved = await save(pool, source, { raw, headers }, description);
     return { status: 200, body: { id: saved.id, repeat: saved.repeat } };
   } catch (error) {
     const full = FULL[(error as { code?: string }).code ?? ''];
@@ -96,7 +118,7 @@ async function countTooLarge(pool: pg.Pool, sourceId: string) {
 }
 
 /** Not understanding an event must never stop it being saved. */
-function describe(kind: SourceKind, { raw, headers }: ReceiveRequest): Description {
+function describe(kind: SourceKind, { raw, headers }: Incoming): Description {
   let body: unknown;
   try {
     body = JSON.parse(raw.toString('utf8'));
@@ -118,7 +140,7 @@ function keptHeaders(headers: Headers): Record<string, string> {
 }
 
 /** One call, so that no lock waits for the network. All of it is saved, or none: migrations/007_practice_limits.sql. */
-async function save(pool: pg.Pool, source: Source, { raw, headers }: ReceiveRequest, event: Description) {
+async function save(pool: pg.Pool, source: Source, { raw, headers }: Incoming, event: Description) {
   const { rows } = await pool.query<{ id: string; repeat: boolean }>(
     `select id, repeat from save_event($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [

@@ -15,6 +15,8 @@ export interface AppView {
   sending: number;
   needsYou: number;
   rejectionVersion: string;
+  /** When the newest of those that need her was turned down, to the microsecond. "I've handled these" gives it back. */
+  rejectedAsOf: string | null;
   extraFailed: number;
   /** Events she said she handled herself. */
   dismissed: number;
@@ -97,7 +99,7 @@ export interface EventRow {
   customerName: string | null;
   customerEmail: string | null;
   orderRef: string | null;
-  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; delayed: boolean; acceptedAt: string | null }[];
+  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; late: boolean; acceptedAt: string | null }[];
 }
 
 export interface AttemptView {

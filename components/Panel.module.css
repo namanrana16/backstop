@@ -65,6 +65,17 @@
   gap: 0.5rem;
 }
 
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.ask p {
+  flex-basis: 100%;
+  font-size: var(--text-s);
+}
+
 .switch {
   display: grid;
   margin: 0;

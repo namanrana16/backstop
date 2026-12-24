@@ -12,7 +12,7 @@ import { receive } from '@/lib/engine/receive';
 import { listEvents, PAGE_SIZE, readBody, readEarlierAttempts, readEvent } from '@/lib/events';
 import { findWorkspace, readNow } from '@/lib/now';
 import { requirePractice } from '@/lib/practice/practice';
-import { createStore, useDatabase, type Store } from './helpers';
+import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();
 
@@ -181,4 +181,38 @@ test('losing the database in the middle of a transaction is an error, not the en
   // The pool opens a new connection by itself.
   expect((await fragile.query('select 1 as one')).rows[0].one).toBe(1);
   await fragile.end();
+});
+
+test('"Accepted late" lists exactly the events the number beside the app counts', async () => {
+  const store = await createStore(pool);
+  const tell = async (status: number) => {
+    const claimed = await claim(pool, store.orders);
+    for (const one of claimed) await finish(pool, one, { status, durationMs: 1 });
+  };
+  const tooOld = await arrive(store);
+  await tell(503);
+  await elapse(pool, 60);
+  await tell(200);
+  await elapse(pool, 8 * 24 * 3600);
+  const onTime = await arrive(store);
+  await tell(200);
+  const failedOnce = await arrive(store);
+  await tell(503);
+  await elapse(pool, 60);
+  await tell(200);
+  const slow = await arrive(store);
+  await elapse(pool, 61);
+  await tell(200);
+  const waiting = await arrive(store);
+  await tell(503);
+
+  const { events } = await listEvents(pool, store.workspaceId, { app: store.orders, state: 'late' });
+  expect(events.map(({ id }) => id)).toEqual([slow, failedOnce]);
+  expect((await now(store)).apps[0]!.acceptedLate).toBe(2);
+  // The row says so too, for each of them. One that took over a minute without failing used to say only "Accepted".
+  const all = (await listEvents(pool, store.workspaceId, {})).events;
+  const saysLate = all.filter(({ deliveries }) => deliveries.some(({ appId, late }) => appId === store.orders && late)).map(({ id }) => id);
+  expect(saysLate).toEqual([slow, failedOnce, tooOld]);
+  expect([onTime, waiting].some((id) => saysLate.includes(id))).toBe(false);
+  expect((await listEvents(pool, store.workspaceId, { app: store.analytics, state: 'late' })).events).toEqual([]);
 });
