@@ -12,6 +12,14 @@ export const DATABASE_TIMEOUT_MS = 15_000;
 export const FAILURES_TO_HOLD = 3;
 export const EVENTS_TO_HOLD = 2;
 export const OVERDUE_SECONDS = 30 * 60;
+/** An open alert sends another message once its count is this many times what we last said... */
+export const REPEAT_WHEN_TIMES = 2;
+/** ...and this long after that. Also the least time between two openings of the same alert. */
+export const REPEAT_AFTER_SECONDS = 60 * 60;
+/** How long a failing message is tried, counted from its first failure. */
+export const MESSAGE_TRIED_FOR_SECONDS = 60 * 60;
+/** How often a 409 may mean "I'm still working on the copy that timed out" before it means no. */
+export const CONFLICTS_TO_RETRY = 3;
 
 const FIRST_WAITS = [5, 15, 30];
 const JITTER = 0.2;
@@ -31,6 +39,15 @@ export function readAnswer(status: number | null): Result {
   if (REFUSING.has(status) || (status >= 300 && status < 400)) return 'refusing';
   if (status >= 400 && status < 500 && !TRY_LATER.has(status)) return 'turned_down';
   return 'trouble';
+}
+
+/**
+ * Whether a 409 now probably means the app has, or is still working on, an earlier copy of this event.
+ * `earlier` holds the answers before it, latest first; null is a try that got none.
+ */
+export function mayHaveItAlready(earlier: (number | null)[]): boolean {
+  const conflicts = earlier.findIndex((status) => status !== 409);
+  return conflicts !== -1 && conflicts < CONFLICTS_TO_RETRY && earlier[conflicts] === null;
 }
 
 /** Seconds until the next try. `tries` counts failures so far, including the one just now. */

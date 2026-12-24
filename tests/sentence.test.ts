@@ -1,5 +1,5 @@
 import { describe as group, expect, test } from 'vitest';
-import { alertMessage, describe, duration, nextTryText } from '@/lib/sentence';
+import { alertMessage, alsoHeld, describe, duration, nextTryText } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 
 const at = '2026-12-24T03:00:00.000Z';
@@ -42,15 +42,40 @@ group('the sentence', () => {
   });
 
   test('asks for her when the app is refusing, with advice that fits the status', () => {
-    expect(say({ apps: [down], alerts: [alert({})] })).toMatchObject({ tone: 'needs_you', text: 'Orders app is answering 401 Unauthorized.' });
-    expect(say({ apps: [down], alerts: [alert({ status: 401 })] }).detail).toContain('signing secret');
-    expect(say({ apps: [down], alerts: [alert({ status: 404 })] }).detail).toContain('address');
-    expect(say({ apps: [down], alerts: [alert({ status: 308 })] }).detail).toContain('moved');
+    const refused = (status: number) => say({ apps: [{ ...down, lastStatus: status }], alerts: [alert({ status })] });
+    expect(refused(401)).toMatchObject({ tone: 'needs_you', text: 'Orders app is answering 401 Unauthorized.' });
+    expect(refused(401).detail).toContain('signing secret');
+    expect(refused(404).detail).toContain('address');
+    expect(refused(308).detail).toContain('moved');
+  });
+
+  test('says what a refusing app answers now, if that is something else', () => {
+    const now = (lastStatus: number | null) => say({ apps: [app({ ...down, lastStatus })], alerts: [alert({})] });
+    expect(now(503).text).toBe('Orders app was answering 401 Unauthorized. Now it answers 503 Service Unavailable.');
+    expect(now(null).text).toBe("Orders app was answering 401 Unauthorized. Now it doesn't answer.");
+    expect(now(503).detail).toContain('Check its signing secret.');
+    expect(now(403).text).toBe('Orders app is answering 403 Forbidden.');
+  });
+
+  test('a held app that another one overshadows is still listed', () => {
+    const other = app({ id: 'b', name: 'Analytics app', heldSince: ago(60), lastStatus: 503, open: 4 });
+    const leads = view({ apps: [app({ needsYou: 1 }), other], alerts: [alert({ kind: 'turned_down', status: 422 })] });
+    expect(alsoHeld(leads, describe(leads, clock)).map(({ id }) => id)).toEqual(['b']);
+    // Not if the sentence, or a card, is already about it.
+    const alone = view({ apps: [app(), other] });
+    expect(alsoHeld(alone, describe(alone, clock))).toEqual([]);
+    const carded = view({ ...leads, alerts: [...leads.alerts, alert({ id: 'y', kind: 'overdue', appId: 'b' })] });
+    expect(alsoHeld(carded, describe(carded, clock))).toEqual([]);
+    // Nothing is known for sure while our own worker is away.
+    const paused = view({ ...leads, workerSeenAt: null });
+    expect(alsoHeld(paused, describe(paused, clock))).toEqual([]);
   });
 
   test('asks for her when events are overdue, though the lane is only held', () => {
     const late = { ...down, oldestOpen: ago(34 * 60) };
-    expect(say({ apps: [late], alerts: [alert({ kind: 'overdue' })] }).text).toBe("Orders app hasn't taken 37 events for over 34 minutes.");
+    const { text, detail } = say({ apps: [late], alerts: [alert({ kind: 'overdue', count: 4 })] });
+    expect(text).toBe("Orders app hasn't taken 4 events for over 34 minutes.");
+    expect(detail).toContain('All 37 events still on the way are safe here');
   });
 
   test('counts what was turned down', () => {
@@ -97,4 +122,10 @@ test('a message makes sense on its own', () => {
   const message = { kind: 'turned_down' as const, closing: false, about: 'Orders app', last_status: 422, count: 1 };
   expect(alertMessage(message)).toBe('Orders app turned down 1 event with 422. Fix the cause, then send it again.');
   expect(alertMessage({ ...message, closing: true, count: 0 })).toBe('Nothing that Orders app turned down is left.');
+});
+
+test('an ending never hides what was turned down', () => {
+  const ending = { kind: 'overdue' as const, closing: true, about: 'Orders app', last_status: null, count: 0 };
+  expect(alertMessage(ending)).toBe('Nothing is overdue for Orders app any more.');
+  expect(alertMessage({ ...ending, rejected: 1 })).toBe('Nothing is overdue for Orders app any more. But it turned down 1 event, which needs you.');
 });

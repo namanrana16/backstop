@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
-import { closeAppAlert, openAppAlert } from '@/lib/engine/alerts';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { closeAppAlert, openAppAlert, sweepAlerts } from '@/lib/engine/alerts';
 import { sendMessages } from '@/lib/engine/messages';
-import { sendAllAgain } from '@/lib/engine/lane';
+import { claim, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
-import { drain, sendEvent } from './engine-helpers';
+import { answer as answerClaims, drain, sendEvent, sendEvents } from './engine-helpers';
 import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();
@@ -35,7 +35,10 @@ beforeEach(async () => {
   store = await createStore(pool);
 });
 
-const open = () => openAppAlert(pool, store.orders, 'refusing', 401);
+const open = async () => {
+  await pool.query(`update apps set last_status = 401, last_result = 'refusing'`);
+  await openAppAlert(pool, store.orders, 'refusing', 401);
+};
 const close = () => closeAppAlert(pool, store.orders, 'refusing');
 const run = () => sendMessages(pool, site);
 const dashboard = async () => readNow(pool, (await findWorkspace(pool, store.token))!);
@@ -131,6 +134,173 @@ test('a failed message is tried again each minute, and given up after an hour', 
   await run();
   expect(received).toHaveLength(3);
   expect((await dashboard()).alerts.find(a => a.appId === store.analytics)?.message).toBe('stopped');
+});
+
+const turnDown = async (n: number) => {
+  await sendEvents(pool, store, n);
+  await drain(pool, store.orders, 422);
+};
+const answerAll = async (status: number) => answerClaims(pool, await claim(pool, store.orders), status);
+const HOUR = 3600;
+
+describe('an open alert speaks up again', () => {
+  test('one old 422, then 50 new ones two days later', async () => {
+    await turnDown(1);
+    await run();
+    await elapse(pool, 48 * HOUR);
+    await run();
+    expect(received).toHaveLength(1);
+    await turnDown(50);
+    await run();
+    await run();
+    expect(received).toHaveLength(2);
+    expect(received[1]).toContain('turned down 51 events with 422');
+  });
+
+  test('not within the hour, and not before the count has doubled', async () => {
+    await turnDown(2);
+    await run();
+    await turnDown(10);
+    await elapse(pool, HOUR - 60);
+    await run();
+    expect(received).toHaveLength(1);
+    await elapse(pool, 120);
+    await run();
+    expect(received).toHaveLength(2);
+    await turnDown(11);
+    await elapse(pool, 2 * HOUR);
+    await run();
+    expect(received).toHaveLength(2);
+    await turnDown(1);
+    await run();
+    expect(received).toHaveLength(3);
+  });
+
+  test('the count that must double is the lowest since the last message', async () => {
+    await turnDown(40);
+    await run();
+    await pool.query(`update deliveries set state = 'accepted', accepted_at = now(), unresolved_rejection = false
+      where id in (select id from deliveries where app_id = $1 order by id limit 38)`, [store.orders]);
+    await run();
+    await elapse(pool, 2 * HOUR);
+    await turnDown(5);
+    await run();
+    expect(received).toHaveLength(2);
+    expect(received[1]).toContain('turned down 7 events');
+  });
+
+  test('one stuck event, then a five-hour outage with 30 more', async () => {
+    const orders = `app_id = '${store.orders}'`;
+    await pool.query(`delete from apps where id = $1`, [store.analytics]);
+    await sendEvent(pool, store);
+    await elapse(pool, 31 * 60);
+    await sweepAlerts(pool);
+    await run();
+    expect(received).toEqual([expect.stringMatching(/^Orders app hasn't taken 1 event for over 30 minutes/)]);
+
+    // Ordinary traffic beside the stuck one is not a reason to write again.
+    await elapse(pool, 2 * HOUR);
+    await sendEvents(pool, store, 5);
+    await run();
+    expect(received).toHaveLength(1);
+    await pool.query(`update deliveries set state = 'accepted', accepted_at = now() where ${orders} and queued_at > now() - interval '1 minute'`);
+
+    await sendEvents(pool, store, 30);
+    await elapse(pool, 5 * HOUR);
+    await sweepAlerts(pool);
+    await run();
+    expect(received).toHaveLength(2);
+    expect(received[1]).toContain('31 events');
+  });
+
+  test('a message we gave up on comes back when things get worse', async () => {
+    answer = 500;
+    await turnDown(1);
+    await run();
+    await elapse(pool, 3 * HOUR);
+    await run();
+    expect(received).toHaveLength(1);
+    answer = 200;
+    await turnDown(3);
+    await run();
+    expect(received).toHaveLength(2);
+    expect((await dashboard()).alerts[0]?.message).toBe('sent');
+  });
+
+  test('a repeat that fails is tried again each minute, and the ending still goes out', async () => {
+    await turnDown(1);
+    await run();
+    await elapse(pool, 2 * HOUR);
+    answer = 500;
+    await turnDown(5);
+    await run();
+    expect(received).toHaveLength(2);
+    await elapse(pool, 61);
+    await run();
+    expect(received).toHaveLength(3);
+    answer = 200;
+    await sendAllAgain(pool, store.workspaceId, store.orders, '6');
+    await drain(pool, store.orders, 200);
+    await elapse(pool, 61);
+    await run();
+    expect(received).toHaveLength(4);
+    expect(received[3]).toContain('Nothing that Orders app turned down is left');
+  });
+});
+
+test('a message first tried 61 minutes after its alert opened still gets its hour', async () => {
+  await open();
+  await elapse(pool, 61 * 60);
+  answer = 500;
+  await run();
+  expect(received).toHaveLength(1);
+  expect((await dashboard()).alerts[0]?.message).toBe('failing');
+  await elapse(pool, 61);
+  answer = 200;
+  await run();
+  expect(received).toHaveLength(2);
+  expect((await dashboard()).alerts[0]?.message).toBe('sent');
+});
+
+test('an ending goes out even if a message about the alert had been given up on', async () => {
+  await turnDown(1);
+  await run();
+  await elapse(pool, 2 * HOUR);
+  answer = 500;
+  await turnDown(5);
+  await run();
+  await elapse(pool, 2 * HOUR);
+  received = [];
+  answer = 200;
+  await sendAllAgain(pool, store.workspaceId, store.orders, '6');
+  await drain(pool, store.orders, 200);
+  await run();
+  expect(received).toEqual([expect.stringContaining('Nothing that Orders app turned down is left')]);
+});
+
+test('a repeat says what a refusing app answers now', async () => {
+  await sendEvents(pool, store, 2);
+  await answerAll(401);
+  await run();
+  await sendEvents(pool, store, 3);
+  await elapse(pool, 2 * HOUR);
+  await answerAll(503);
+  await run();
+  expect(received.at(-1)).toMatch(/^Orders app was answering 401 Unauthorized\. Now it answers 503 Service Unavailable\. Check its signing secret\. 5 events safe here/);
+});
+
+test('the end of "overdue" says what the app turned down', async () => {
+  await sendEvents(pool, store, 2);
+  await elapse(pool, 31 * 60);
+  await sweepAlerts(pool);
+  await run();
+  received = [];
+  await drain(pool, store.orders, 422);
+  await drain(pool, store.analytics, 200);
+  await sweepAlerts(pool);
+  await run();
+  expect(received).toContainEqual(expect.stringContaining('Nothing is overdue for Orders app any more. But it turned down 2 events'));
+  expect(received).toContainEqual(expect.stringMatching(/^Nothing is overdue for Analytics app any more\. http/));
 });
 
 test('two workers at once send one message', async () => {

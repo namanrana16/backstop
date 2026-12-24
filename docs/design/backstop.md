@@ -94,8 +94,8 @@ Show the first line that is true:
 | When | Text |
 |---|---|
 | Worker not heard from for 20 s | Deliveries are paused on our side. New events are still being saved and will go out when this clears. |
-| An app is refusing, and that is still its latest answer | Orders app is answering 401 Unauthorized. 12 events are safe here. Check its signing secret. We'll carry on by ourselves once it accepts one. |
-| Undelivered for over 30 minutes | Orders app hasn't taken 212 events for over 34 minutes. They're safe here. It needs a look. |
+| An app is refusing | Orders app is answering 401 Unauthorized. 12 events are safe here. Check its signing secret. We'll carry on by ourselves once it accepts one. <br>If its latest answer is something else: Orders app was answering 401 Unauthorized. Now it answers 503 Service Unavailable. |
+| Undelivered for over 30 minutes | Orders app hasn't taken 212 events for over 34 minutes. They're safe here. It needs a look. <br>Newer events aren't counted as overdue: All 230 events still on the way are safe here. |
 | An app turned events down | Orders app turned down 3 events with 422. Fix the cause, then send them again. |
 | Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match, so we didn't take them. Check the secret for Stripe. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's recent deliveries. |
 | A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
@@ -105,6 +105,8 @@ Show the first line that is true:
 | Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. |
 
 The advice for a refusing app follows the status. 401 and 403: check its signing secret. 404, 405 and 410: check its address, or whether it is running. 3xx: it has moved; use its new address.
+
+A held app that the sentence isn't about gets a line of its own below, under "Also on hold". Not under "Also needs you": it doesn't.
 
 With several apps in the same state, name the one that has been in it longest and add "and 1 other app". "All accepted" may only be shown when nothing is undelivered. The next try is `next_probe_at` for a held app, otherwise the later of the earliest `next_try_at` and `resume_after`. When that is now or past, say "Sending now" instead of a countdown.
 
@@ -138,6 +140,8 @@ The heart of the product. All numbers live in `lib/engine/policy.ts` as pure fun
 | **Refusing** | 401, 403, 404, 405, 410, any 3xx | The app or its address is set up wrong, or a host is answering in its place. Keep the event and keep trying |
 | **Trouble** | 5xx, 408, 425, timeout, connection, DNS or TLS failure | Keep trying |
 
+**409 right after a try with no answer** means "later", not "no". The app is probably still working on the copy that timed out, or has already finished with it. So we try again by 5.2, up to 3 times, and only then ask her. It shows the app is up, so it never starts a hold. The app can tell it is the same event by `webhook-id`. A 409 after any other answer is turned down.
+
 "Failure" below means refusing or trouble. Redirects are not followed.
 
 ### 5.2 Trying again
@@ -168,13 +172,17 @@ After a failure wait 5 s, 15 s, 30 s, then 60 s between tries until it has waite
 
 | Alert | Opens | Closes |
 |---|---|---|
-| Refusing | An app's last two answers were both "refusing" | Its latest answer is anything else |
+| Refusing | An app's last two answers were both "refusing" | It accepts an event or turns one down. A timeout, a 5xx or a 429 proves nothing about a wrong secret or address, so the alert stays |
 | Turned down | Any delivery "needs you" | None left |
 | Overdue | Any delivery still undelivered after 30 minutes, whatever the reason | None left |
 | Signatures | A source refused a signature in the last 24 hours, and has had no good request since | A good request arrives, or 24 hours pass |
 | Too large | A source refused a request for its size in the last 24 hours | 24 hours pass. A later good request doesn't bring the lost one back |
 
-Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message is tried again every minute for an hour and never holds up deliveries. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
+Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message never holds up deliveries. It is tried again every minute for an hour, counted from its first failure.
+
+**An open alert speaks up again when things get worse.** One old event that nobody dealt with must not hide fifty new ones. So a message goes out again once the count has at least doubled since the last one and an hour has passed. If the count has fallen in between, the lowest point is what must double. The same rule brings back a message we had given up on. Overdue alerts count only the events that are overdue, so ordinary traffic beside one stuck event doesn't set it off.
+
+"Nothing is overdue any more" also says how many events the app turned down, because an app can come back only to say no. Practice workspaces send theirs, as a real request, to a built-in inbox shown in the Practice panel.
 
 A hold is recorded in the same table so the page can say "down from 02:14 to 02:34", but a hold alone asks nothing of her: `held` rows make no card and send no message.
 
@@ -310,7 +318,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
 | `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Index (app_id, state, accepted_at) |
 | `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
-| `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at, close_sent_at, next_send_at, send_error. Partial unique index: one open per app and kind, and per source and kind |
+| `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at (the latest one), close_sent_at, told_count, next_send_at, send_error, first_failed_at. Partial unique index: one open per app and kind, and per source and kind |
 | `inbox_messages` | id, workspace_id, text, received_at. The practice inbox |
 | `worker_status` | one row: seen_at, practice_bytes |
 
@@ -412,13 +420,14 @@ In the same transaction mark any unfinished attempt of a reclaimed row `unknown`
 
 **Finish**, one transaction, same lock first. It applies only if the delivery is still `sending` with our lease token.
 
-Every result first compares with the app's `last_result` (two refusals in a row open the alert, anything else closes it), then replaces it.
+Every result first compares with the app's `last_result` (two refusals in a row open the alert, only accepted or turned down closes it), then replaces it.
 
 | Result | Delivery | Lane |
 |---|---|---|
 | Accepted | accepted; `accepted_at` set if empty | `failures_in_a_row` 0; `last_accepted_at` now; if held, end the hold |
 | Turned down | needs you; `delayed` | `failures_in_a_row` 0; if held, end the hold; open a turned-down alert |
 | Slow down | waiting, due at `resume_after` | set `resume_after`; if held, `next_probe_at` the same |
+| 409 after no answer | waiting, due by 5.2; `tries` + 1; `delayed`; `last_failed_at` now | `failures_in_a_row` 0; if held, end the hold |
 | Refusing, trouble | waiting, due by 5.2; `tries` + 1; `delayed`; `last_failed_at` now | `failures_in_a_row` + 1; if held and this was a probe, set the next by 5.3; if not held, start a hold when 5.3 says so |
 
 - **Different events failing** means at least 2 deliveries for this app are waiting or sending with `last_failed_at` later than the app's `last_accepted_at`, or with any `last_failed_at` if the app has never accepted anything.
@@ -498,6 +507,9 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 18. Event types named like built-in properties, and JSON nested 20,000 deep, show like any other. A page that throws shows a way back.
 19. A visitor's 11th store in a day is refused, however fast they press, and another visitor's first isn't. Headers count towards a store's limit. One visitor filling every store they can open, for a week, leaves room for a stranger's.
 20. The worker never holds more than 64 MB of practice events. Large ones waiting for room don't hold up small ones in other lanes or an operator's workspace, and a held app isn't released because there was no room to probe it.
+21. An open alert sends again when its count has doubled and an hour has passed, not sooner, and not for ordinary traffic. 401, 401, 503 keeps the alert open and says what the app answers now.
+22. A message first tried an hour after its alert opened still gets its hour of tries. The end of "overdue" mentions what was turned down.
+23. A 409 after a timeout is tried again, at most 3 times, without holding the lane. Any other 409 needs her at once.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

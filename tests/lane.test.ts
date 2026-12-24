@@ -162,6 +162,62 @@ describe('finishing: the delivery and the lane', () => {
       expect(await attemptsOf(pool, delivery.id)).toMatchObject([{ status, result }]);
     });
 
+  describe('409', () => {
+    /** Answers the same event with each status in turn, as it comes due. */
+    const answers = async (store: Store, statuses: (number | null)[]) => {
+      const event = await sendEvent(pool, store);
+      for (const status of statuses) {
+        await answer(pool, [await claimOne(pool, store.orders)], status);
+        await elapse(pool, 120);
+      }
+      return deliveryOf(pool, event, store.orders);
+    };
+
+    test('after a try with no answer, it is tried again and the lane stays open', async () => {
+      const store = await createStore(pool);
+      expect(await answers(store, [null, 409])).toMatchObject({ state: 'waiting', tries: 2, last_status: 409 });
+      expect(await appRow(pool, store.orders)).toMatchObject({ failures_in_a_row: 0, held_at: null });
+      expect(await alertsOf(pool, 'turned_down')).toEqual([]);
+      await answer(pool, [await claimOne(pool, store.orders)], 200);
+      expect((await deliveriesOf(pool, store.orders))[0].state).toBe('accepted');
+    });
+
+    test('a fourth 409 needs her', async () => {
+      const store = await createStore(pool);
+      expect(await answers(store, [null, 409, 409, 409])).toMatchObject({ state: 'waiting' });
+      await answer(pool, [await claimOne(pool, store.orders)], 409);
+      expect((await deliveriesOf(pool, store.orders))[0]).toMatchObject({ state: 'needs_you', last_status: 409 });
+      expect(await alertsOf(pool, 'turned_down')).toHaveLength(1);
+    });
+
+    test.each([[[409]], [[503, 409]], [[null, 503, 409]]])('any other 409 needs her at once: %j', async (statuses) => {
+      expect(await answers(await createStore(pool), statuses)).toMatchObject({ state: 'needs_you' });
+    });
+
+    test('after a worker that stopped before hearing back, it is tried again too', async () => {
+      const store = await createStore(pool);
+      const event = await sendEvent(pool, store);
+      await claimOne(pool, store.orders);
+      await elapse(pool, 60);
+      await answer(pool, [await claimOne(pool, store.orders)], 409);
+      expect((await deliveryOf(pool, event, store.orders)).state).toBe('waiting');
+    });
+
+    test('it ends a hold, because the app is up', async () => {
+      const store = await createStore(pool);
+      await sendEvents(pool, store, 3);
+      await answer(pool, await claim(pool, store.orders), null);
+      expect(await held(store.orders)).toBe(true);
+      await elapse(pool, 15);
+      const probe = await claimOne(pool, store.orders);
+      await answer(pool, [probe], 409);
+      expect(await held(store.orders)).toBe(false);
+      // The others are due at once. This one keeps its own wait, or it would hear 409 again straight away.
+      expect(await secondsAhead(pool, 'deliveries', 'next_try_at', probe.deliveryId)).toBeGreaterThan(3);
+      expect(await claim(pool, store.orders)).toHaveLength(2);
+    });
+  });
+
   test('a response or error containing NUL bytes is recorded, not rejected', async () => {
     const store = await createStore(pool);
     const event = await sendEvent(pool, store);

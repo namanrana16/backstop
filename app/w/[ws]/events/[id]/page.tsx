@@ -196,8 +196,11 @@ const KINDS: Record<AttemptView['kind'], string> = {
   resend: 'Sent again by hand',
 };
 
-function how({ kind, durationMs, result }: AttemptView): string {
-  const meaning = result === 'slow_down' ? '. It asked us to wait' : result === 'turned_down' ? '. It read the event and said no' : '';
+function how({ kind, durationMs, result, status }: AttemptView): string {
+  const meaning = result === 'slow_down' ? '. It asked us to wait'
+    : result === 'turned_down' ? '. It read the event and said no'
+    // The only 409 that counts as trouble follows a try with no answer.
+    : result === 'trouble' && status === 409 ? '. It may still be working on the try before, so we ask again' : '';
   return `${KINDS[kind]}${durationMs === null ? '' : `, ${milliseconds(durationMs)}`}${meaning}`;
 }
 

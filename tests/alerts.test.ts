@@ -13,7 +13,7 @@ const HOUR = 3600;
 const openAlerts = async (kind: string) => (await alertsOf(pool, kind)).filter((a) => a.closed_at === null);
 
 /** Sends one event and has the orders app answer it. */
-async function exchange(store: Store, status: number) {
+async function exchange(store: Store, status: number | null) {
   await sendEvent(pool, store);
   await answer(pool, [await claimOne(pool, store.orders)], status);
 }
@@ -29,13 +29,24 @@ describe('refusing', () => {
     expect(await alertsOf(pool, 'refusing')).toHaveLength(1);
   });
 
-  test.each([200, 422, 500, 429])('it closes when the latest answer is %i', async (status) => {
+  test.each([200, 422])('it closes when the latest answer is %i', async (status) => {
     const store = await createStore(pool);
     await exchange(store, 404);
     await exchange(store, 404);
     await exchange(store, status);
     expect(await openAlerts('refusing')).toEqual([]);
     expect(await alertsOf(pool, 'refusing')).toHaveLength(1);
+  });
+
+  test.each([500, 503, 429, 408, null])('it stays open when the latest answer is %s, which proves nothing', async (status) => {
+    const store = await createStore(pool);
+    await exchange(store, 401);
+    await exchange(store, 401);
+    await exchange(store, status);
+    expect(await openAlerts('refusing')).toHaveLength(1);
+    await elapse(pool, HOUR);
+    await drain(pool, store.orders, 200);
+    expect(await openAlerts('refusing')).toEqual([]);
   });
 
   test('two refusals with another answer between them open nothing', async () => {

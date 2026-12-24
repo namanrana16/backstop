@@ -6,7 +6,7 @@ import { FollowUpList } from '@/components/FollowUpList';
 import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
 import { useStore } from '@/components/Shell';
-import { alertMessage, count, describe, workerPaused, type Sentence } from '@/lib/sentence';
+import { alertMessage, alsoHeld, count, describe, heldDetail, heldText, workerPaused, type Sentence } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
 
@@ -25,6 +25,7 @@ export default function NowPage() {
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
       {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
+      <AlsoHeld apps={alsoHeld(now, sentence)} at={now.at} />
       <AppCopies apps={now.apps} at={now.at} handled={leadAsks} paused={sentence.tone === 'paused'} />
       {now.events > 0 && <FollowUpList followUp={now.followUp} apps={now.apps} />}
     </div>
@@ -154,13 +155,33 @@ function OtherAlert({ alert, app }: { alert: AlertView; app?: AppView }) {
   return (
     <li>
       <div>
-        <p>{alertMessage({ ...alert, last_status: alert.status, closing: false })}</p>
+        <p>{alertMessage({ ...alert, last_status: alert.status, closing: false, latest: app?.lastStatus })}</p>
         <MessageState alert={alert} />
         <p role="status">{act.report}</p>
         {act.error && <p role="alert">{act.error}</p>}
       </div>
       {app && <AppAction kind={alert.kind} app={app} act={act} />}
     </li>
+  );
+}
+
+/** Not "Also needs you": a hold asks nothing of her. But it mustn't hide behind another app's problem. */
+function AlsoHeld({ apps, at }: { apps: AppView[]; at: string }) {
+  if (!apps.length) return null;
+  return (
+    <section>
+      <h2>Also on hold</h2>
+      <ul className={styles.others}>
+        {apps.map((app) => (
+          <li key={app.id}>
+            <div>
+              <p>{heldText(app)}</p>
+              <p className="quiet small">{heldDetail(app, at)}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

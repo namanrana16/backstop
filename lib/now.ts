@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { followUp } from './followup';
-import { coolingDown, exhausted, rejectionSummary } from './engine/messages';
+import { alertCount, coolingDown, exhausted, rejectionSummary } from './engine/messages';
 import type { AlertView, AppView, NowView } from './view';
 
 export interface Workspace {
@@ -96,13 +96,11 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
 async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertView[]> {
   const { rows } = await pool.query(
     `select al.id, al.kind, al.app_id, al.opened_at, al.open_sent_at, al.send_error, w.alert_url,
-            (${coolingDown}) as cooldown, (${exhausted}) as stopped,
+            (${coolingDown}) as cooldown, coalesce(${exhausted}, false) as stopped,
             case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
             coalesce(a.name, s.name) as about,
-            case al.kind when 'signatures' then s.bad_signatures when 'too_large' then s.too_large
-              when 'turned_down' then rejected.total
-              else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending')) end::int as count,
-            case when rejected.status is not null then (
+            ${alertCount} as count,
+            case when al.kind = 'turned_down' and rejected.status is not null then (
               select t.response_start from deliveries d join attempts t on t.delivery_id = d.id
               where d.app_id = al.app_id and d.state = 'needs_you' and d.accepted_at is null
                 and t.number = (select max(number) from attempts where delivery_id = d.id)

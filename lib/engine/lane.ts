@@ -5,7 +5,7 @@ import type { AttemptKind, DeliveryState, Result, SourceKind } from '../types';
 import { clean } from '../sources/signature';
 import { closeAppAlert, openAppAlert } from './alerts';
 import {
-  EVENTS_TO_HOLD, FAILURES_TO_HOLD, LEASE_SECONDS, MAX_IN_FLIGHT,
+  CONFLICTS_TO_RETRY, EVENTS_TO_HOLD, FAILURES_TO_HOLD, LEASE_SECONDS, MAX_IN_FLIGHT, mayHaveItAlready,
   probeWaitSeconds, readAnswer, retryWaitSeconds, slowDownSeconds,
 } from './policy';
 
@@ -91,10 +91,11 @@ export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT, hasRoom
 
 /** Records an answer and decides what happens next to the delivery and to its lane. */
 export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise<void> {
-  const result = readAnswer(answer.status);
   return transaction(pool, async (db) => {
     const app = await lockApp(db, claimed.appId);
     if (!app) return; // The workspace was cleared while we were sending.
+    const conflict = answer.status === 409 && mayHaveItAlready(await earlierAnswers(db, claimed));
+    const result = conflict ? 'trouble' : readAnswer(answer.status);
     await recordAttempt(db, claimed, answer, result);
 
     const { rows } = await db.query<{ state: DeliveryState; lease_token: string | null; generation: number; unresolved_rejection: boolean; tries: number; waited: number }>(
@@ -123,6 +124,9 @@ export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise
     } else if (result === 'slow_down') {
       await waitAsAsked(db, app, claimed.deliveryId, slowDownSeconds(answer.retryAfter ?? null, new Date()));
     } else {
+      // A 409 proves the app is up. Before the delivery's own wait, which ending a hold would cut short.
+      if (conflict) await db.query('update apps set failures_in_a_row = 0 where id = $1', [app.id]);
+      if (conflict && app.held) await endHold(db, app.id);
       const wait = retryWaitSeconds(delivery.tries + 1, delivery.waited);
       await db.query(
         `update deliveries set state = 'waiting', lease_token = null, lease_until = null, tries = tries + 1, delayed = delayed or accepted_at is null,
@@ -131,7 +135,7 @@ export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise
          where id = $1`,
         [claimed.deliveryId, wait, answer.status, clean(answer.error)],
       );
-      await noteFailure(db, app, claimed.kind, answer.status);
+      if (!conflict) await noteFailure(db, app, claimed.kind, answer.status);
     }
   });
 }
@@ -291,6 +295,15 @@ async function startAttempts(db: pg.PoolClient, chosen: Chosen[], probing: boole
 
 // ---------------------------------------------------------------- finishing
 
+/** What came back from the tries before this one, latest first. */
+async function earlierAnswers(db: pg.PoolClient, claimed: Claimed): Promise<(number | null)[]> {
+  const { rows } = await db.query<{ status: number | null }>(
+    `select status from attempts where delivery_id = $1 and number < $2 order by number desc limit $3`,
+    [claimed.deliveryId, claimed.number, CONFLICTS_TO_RETRY],
+  );
+  return rows.map((row) => row.status);
+}
+
 async function recordAttempt(db: pg.PoolClient, claimed: Claimed, answer: Answer, result: Result) {
   await db.query(
     `update attempts set finished_at = now(), duration_ms = $2, status = $3, result = $4, error = $5, response_start = $6 where id = $1`,
@@ -326,11 +339,11 @@ async function markTurnedDown(db: pg.PoolClient, claimed: Claimed, answer: Answe
   await openAppAlert(db, claimed.appId, 'turned_down', answer.status);
 }
 
-/** Two refusals in a row raise an alert. Any other answer clears it. */
+/** Two refusals in a row raise an alert. Only a yes or a no to an event clears it: a timeout proves nothing. */
 async function noteAnswer(db: pg.PoolClient, app: App, result: Result, status: number | null) {
   await db.query(`update apps set last_result = $2, last_status = $3 where id = $1`, [app.id, result, status]);
-  if (result !== 'refusing') await closeAppAlert(db, app.id, 'refusing');
-  else if (app.last_result === 'refusing') await openAppAlert(db, app.id, 'refusing', status);
+  if (result === 'accepted' || result === 'turned_down') await closeAppAlert(db, app.id, 'refusing');
+  else if (result === 'refusing' && app.last_result === 'refusing') await openAppAlert(db, app.id, 'refusing', status);
 }
 
 async function waitAsAsked(db: pg.PoolClient, app: App, deliveryId: string, seconds: number) {

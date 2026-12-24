@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { alertMessage } from '../sentence';
 import type { AlertKind } from '../types';
+import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES } from './policy';
 
 // Sends the messages about alerts. Kept apart from the lanes, so a broken message address
 // never holds up a delivery.
@@ -12,25 +13,62 @@ interface Pending {
   last_status: number | null;
   about: string;
   count: number;
+  /** Events the app turned down and that still need her, whatever the alert is about. */
+  rejected: number;
+  /** What the app answered last. An alert about a refusal can outlive the refusing. */
+  latest?: number | null;
   token: string;
   practice: boolean;
   alert_url: string | null;
 }
 
-// Used by both the sender and the status shown on Now. All queries alias alerts as al.
-export const exhausted = `al.send_error is not null
-  and coalesce(al.closed_at, al.opened_at) <= now() - interval '1 hour'`;
+const seconds = (n: number) => `make_interval(secs => ${n})`;
+
+// Used by both the sender and what Now shows. All queries alias alerts as al.
+
+/** We tried the first message for an hour and gave up. */
+export const exhausted = `al.first_failed_at <= now() - ${seconds(MESSAGE_TRIED_FOR_SECONDS)}`;
 export const coolingDown = `al.open_sent_at is null and exists (
   select 1 from alerts earlier where earlier.kind = al.kind and earlier.id <> al.id
     and earlier.app_id is not distinct from al.app_id and earlier.source_id is not distinct from al.source_id
-    and earlier.open_sent_at > now() - interval '1 hour')`;
+    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
 
 // Read a status only when every remaining rejection has the same cause.
 export const rejectionSummary = `left join lateral (
   select count(*)::int as total,
          case when min(last_status) = max(last_status) then min(last_status) end as status
   from deliveries where app_id = al.app_id and state = 'needs_you' and accepted_at is null
-) rejected on al.kind = 'turned_down'`;
+) rejected on al.kind in ('turned_down', 'overdue')`;
+
+/** How many events or requests an alert is about now. Needs `rejectionSummary`. */
+export const alertCount = `(case al.kind
+  when 'turned_down' then rejected.total
+  when 'signatures' then (select bad_signatures from sources where id = al.source_id)
+  when 'too_large' then (select too_large from sources where id = al.source_id)
+  when 'overdue' then (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending')
+    and d.queued_at < now() - ${seconds(OVERDUE_SECONDS)})
+  else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending'))
+end)::int`;
+
+// An open alert has something to say: for the first time, again after a failure, or because it got much worse.
+const opening = `(al.open_sent_at is null and al.first_failed_at is null)
+  or al.first_failed_at > now() - ${seconds(MESSAGE_TRIED_FOR_SECONDS)}
+  or (${alertCount} >= ${REPEAT_WHEN_TIMES} * coalesce(al.told_count, 1)
+    and greatest(al.open_sent_at, al.first_failed_at + ${seconds(MESSAGE_TRIED_FOR_SECONDS)}) <= now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
+
+// A closed one says so once, if she heard that it opened. Its hour of tries is its own.
+const closing = `al.open_sent_at is not null and al.close_sent_at is null
+  and (al.first_failed_at is null or al.first_failed_at < al.closed_at or not (${exhausted}))`;
+
+/** When the count falls, the next message comes sooner: what must double is the lowest point. */
+async function lowerCounts(pool: pg.Pool) {
+  await pool.query(
+    `update alerts set told_count = greatest(1, fallen.count)
+     from (select al.id, ${alertCount} as count from alerts al ${rejectionSummary}
+           where al.closed_at is null and al.told_count > 1) fallen
+     where alerts.id = fallen.id and fallen.count < alerts.told_count`,
+  );
+}
 
 /**
  * Takes the messages that are due and books their next try in the same step, so two workers
@@ -39,14 +77,13 @@ export const rejectionSummary = `left join lateral (
 async function takeDue(pool: pg.Pool): Promise<Pending[]> {
   const { rows } = await pool.query<Pending>(
     `with due as (
-       select al.id from alerts al join workspaces w on w.id = al.workspace_id
+       select al.id from alerts al join workspaces w on w.id = al.workspace_id ${rejectionSummary}
        where al.kind <> 'held' and al.next_send_at <= now() and (w.practice or w.alert_url is not null)
-         and case when al.closed_at is null then al.open_sent_at is null
-                  else al.open_sent_at is not null and al.close_sent_at is null end
-         and not (${exhausted}) and not (${coolingDown})
+         and case when al.closed_at is null then ${opening} else ${closing} end
+         and not (${coolingDown})
          and (al.kind <> 'turned_down' or case when al.closed_at is not null then not exists (
            select from deliveries where app_id = al.app_id and unresolved_rejection and accepted_at is null)
-           else exists (select from deliveries where app_id = al.app_id and state = 'needs_you' and accepted_at is null) end)
+           else rejected.total > 0 end)
        limit 20
      )
      , booked as (
@@ -58,18 +95,14 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
        al.token, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
-       case al.kind
-         when 'turned_down' then rejected.total
-         when 'signatures' then (select bad_signatures from sources where id = al.source_id)
-         when 'too_large' then (select too_large from sources where id = al.source_id)
-         else (select count(*) from deliveries d where d.app_id = al.app_id and d.state in ('waiting', 'sending'))
-       end::int as count
+       ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest
      from booked al ${rejectionSummary}`,
   );
   return rows;
 }
 
 export async function sendMessages(pool: pg.Pool, publicUrl: string): Promise<void> {
+  await lowerCounts(pool);
   await Promise.all((await takeDue(pool)).map((message) => sendOne(pool, publicUrl, message)));
 }
 
@@ -91,10 +124,17 @@ async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Prom
     problem = (error as Error).name === 'TimeoutError' ? 'No answer within 10 seconds' : 'Could not be reached';
   }
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
+  if (!problem) {
+    await pool.query(
+      `update alerts set ${sent} = now(), told_count = greatest(1, $2::int), next_send_at = now(), send_error = null, first_failed_at = null where id = $1`,
+      [message.id, message.count]);
+    return;
+  }
+  // The hour starts at the first failure of this message, not at one left over from an earlier message.
   await pool.query(
-    `update alerts set send_error = $2, next_send_at = case when $2::text is null then now() else next_send_at end,
-       ${sent} = case when $2::text is null then now() end
+    `update alerts al set send_error = $3, told_count = greatest(1, $2::int),
+       first_failed_at = case when ${exhausted} or al.first_failed_at < al.closed_at then now() else coalesce(al.first_failed_at, now()) end
      where id = $1`,
-    [message.id, problem],
+    [message.id, message.count, problem],
   );
 }

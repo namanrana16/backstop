@@ -1,4 +1,5 @@
 import type { AlertView, AppView, NowView } from './view';
+import { readAnswer } from './engine/policy';
 import type { AlertKind } from './types';
 
 // Section 4 of the spec: the one sentence that says how things are. Pure, so every line can be tested.
@@ -45,9 +46,20 @@ export function refusingAdvice(status: number | null): string {
   return 'Check its address, and that it is running.';
 }
 
+/**
+ * How an app is refusing us. It may be answering something else by now, which doesn't mean that the
+ * secret or address is right, so then we say both.
+ */
+function refusal(about: string, refusedWith: number | null, latest: number | null, andOthers = '') {
+  const still = readAnswer(latest) === 'refusing';
+  const status = still ? latest : refusedWith;
+  const now = latest === null ? "it doesn't answer" : `it answers ${statusText(latest)}`;
+  const text = still ? `${about} is answering ${statusText(status)}${andOthers}.` : `${about} was answering ${statusText(status)}. Now ${now}.`;
+  return { still, status, text };
+}
+
 const secondsBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 1000;
 const others = (n: number) => (n > 0 ? `, and so ${n === 1 ? 'is 1 other app' : `are ${n} other apps`}` : '');
-const them = (n: number) => (n === 1 ? 'It' : 'They');
 
 export function workerPaused(view: Pick<NowView, 'at' | 'workerSeenAt'>) {
   return !view.workerSeenAt || secondsBetween(view.workerSeenAt, view.at) > WORKER_MISSING_SECONDS;
@@ -87,11 +99,12 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
 
   const [refusing, ...moreRefusing] = alertsOf('refusing');
   if (refusing) {
-    const open = appOf(refusing)?.open ?? 0;
+    const app = appOf(refusing);
+    const { still, status, text } = refusal(refusing.about, refusing.status, app ? app.lastStatus : refusing.status, others(moreRefusing.length));
     return {
       tone: 'needs_you',
-      text: `${refusing.about} is answering ${statusText(refusing.status)}${others(moreRefusing.length)}.`,
-      detail: `${open ? `${count(open, 'event')} safe here. ` : ''}${refusingAdvice(refusing.status)} We'll carry on by ourselves once it accepts one.`,
+      text,
+      detail: `${app?.open ? `${count(app.open, 'event')} safe here. ` : ''}${refusingAdvice(status)} We'll carry on by ourselves once it accepts one.${!still && moreRefusing.length ? ` ${count(moreRefusing.length, 'other app')} ${moreRefusing.length === 1 ? 'is' : 'are'} refusing too.` : ''}`,
       alertId: refusing.id,
       appId: refusing.appId ?? undefined,
     };
@@ -102,8 +115,8 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   if (late?.oldestOpen) {
     return {
       tone: 'needs_you',
-      text: `${late.name} hasn't taken ${count(late.open, 'event')} for over ${duration(secondsBetween(late.oldestOpen, at))}.`,
-      detail: `${them(late.open)}'${late.open === 1 ? 's' : 're'} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
+      text: `${late.name} hasn't taken ${count(overdue!.count, 'event')} for over ${duration(secondsBetween(late.oldestOpen, at))}.`,
+      detail: `${late.open > overdue!.count ? `All ${count(late.open, 'event')} still on the way are` : late.open === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
       alertId: overdue!.id,
       appId: late.id,
     };
@@ -146,8 +159,8 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     const app = held[0];
     return {
       tone: 'waiting',
-      text: `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`,
-      detail: `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything. ${nextTryText(app, at)}${held.length > 1 ? ` ${count(held.length - 1, 'other app')} is waiting too.` : ''}`,
+      text: heldText(app),
+      detail: `${heldDetail(app, at)}${held.length > 1 ? ` ${count(held.length - 1, 'other app')} is waiting too.` : ''}`,
       appId: app.id,
     };
   }
@@ -187,6 +200,17 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   };
 }
 
+export const heldText = (app: AppView) => `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`;
+export const heldDetail = (app: AppView, at: string) =>
+  `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything. ${nextTryText(app, at)}`;
+
+/** Apps on hold that neither the sentence nor a card mentions, because something else comes first. */
+export function alsoHeld(view: NowView, sentence: Sentence): AppView[] {
+  if (sentence.tone === 'paused') return [];
+  const mentioned = new Set([sentence.appId, ...view.alerts.map((alert) => alert.appId)]);
+  return view.apps.filter((app) => app.heldSince && !mentioned.has(app.id));
+}
+
 /** "Next try in 8 seconds", or that one is happening now. Never a countdown that has passed. */
 export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending' | 'heldSince'>, at: string): string {
   const [now, next] = app.heldSince ? ['Checking it now.', 'Next check in'] : ['Sending now.', 'Next try in'];
@@ -196,22 +220,23 @@ export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending' | 'heldSinc
 }
 
 /** The text sent to Riya's message address. It has to make sense on its own, in a phone notification. */
-export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number }): string {
-  const { kind, closing, about, last_status: status, count: n } = message;
+export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null }): string {
+  const { kind, closing, about, last_status: status, count: n, rejected = 0 } = message;
   const them = n === 1 ? 'it' : 'them';
+  const refused = refusal(about, status, message.latest === undefined ? status : message.latest);
   switch (kind) {
     case 'refusing':
       return closing
         ? `${about} has stopped answering ${statusText(status)}.`
-        : `${about} is answering ${statusText(status)}. ${refusingAdvice(status)} ${count(n, 'event')} safe here.`;
+        : `${refused.text} ${refusingAdvice(refused.status)} ${count(n, 'event')} safe here.`;
     case 'turned_down':
       return closing
         ? `Nothing that ${about} turned down is left.`
         : `${about} turned down ${count(n, 'event')}${status ? ` with ${status}` : ''}. Fix the cause, then send ${them} again.`;
     case 'overdue':
       return closing
-        ? `Nothing is overdue for ${about} any more.`
-        : `${about} hasn't taken some events for over 30 minutes. ${count(n, 'event')} safe here.`;
+        ? `Nothing is overdue for ${about} any more.${rejected ? ` But it turned down ${count(rejected, 'event')}, which ${rejected === 1 ? 'needs' : 'need'} you.` : ''}`
+        : `${about} hasn't taken ${count(n, 'event')} for over 30 minutes. ${n === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.`;
     case 'signatures':
       return closing
         ? `Requests to your ${about} address are no longer being turned away.`
