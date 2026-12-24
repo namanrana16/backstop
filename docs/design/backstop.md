@@ -614,9 +614,9 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 9. One event that always fails doesn't delay the others. A slow app doesn't delay another app.
 10. 100 turned down, then "send all again" twice: each sent once more, and the other app gets nothing.
 11. Follow-up: one person across two senders counts once; an isolated failure is still listed the next morning; an app customers don't notice lists nobody.
-12. Another workspace's token can't read or change anything.
+12. Another workspace's token can't read or change anything, tried on every route there is: a new route fails the tests until it is on the list. What a sender wrote never comes back as a web page.
 13. An event is saved while another transaction holds the lane's lock.
-14. The real worker against real local servers. A hung app doesn't delay a healthy one. Every answer is recorded. A hung app is cut off at 10 s, before its lease runs out. `Retry-After` is obeyed. Stopping waits for requests already sent and starts no more. A silent database connection doesn't stop it.
+14. The real worker against real local servers. A hung app doesn't delay a healthy one. Every answer is recorded. A hung app is cut off at 10 s, before its lease runs out. `Retry-After` is obeyed. At most 10 requests start in a second. An answer that couldn't be saved is saved on the next try. The heartbeat moves. Stopping waits for requests already sent and starts no more. A silent database connection doesn't stop it.
 15. Hourly cleanup deletes practice stores not visited for 7 days, and never an operator's workspace, however old. "Start over" refuses an operator's workspace and leaves its rows alone.
 16. The receiving route itself answers 200, 401, 404, 413 and 503, and its 200 comes only after the commit.
 17. Messages about an operator's workspace go to its own address, never to the practice inbox. With no address set, nothing is sent.

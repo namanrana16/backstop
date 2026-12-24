@@ -15,3 +15,19 @@
 | Events already turned down with 402, 421, 423 or 499 stay so after the update | **Not changed.** "Send these again" is there for them |
 
 **A rule review 11 didn't ask for.** Letting every relapse through would have sent an app that goes back and forth two messages a time, all day. So all-clears are limited to one an hour. The cost: after a relapse she may hear up to an hour late that it is well.
+
+## Slice 2: D1 to D5 (tests only)
+
+Each new test was checked by putting the fault back: 29 faults, 29 caught. 16 were ours. 13 came from the reviewer, whose first round got 24 past the tests.
+
+| Finding | Outcome |
+|---|---|
+| Apps' secrets, inbox messages and counts of other stores could leak unnoticed | Accepted. A stranger's answers must now be the same before and after the other store exists |
+| Only one made-up link was tried, so a link that matches by its first letters passed | Accepted. Also a prefix, one letter more, wildcards and an empty link |
+| The "saved on the next try" test could pass without a failed save | Accepted. It waits for the failure first |
+| The heartbeat was only checked on an idle worker | Accepted. Now with an app and a message address that both hang |
+| One limit shared by all apps passed | Accepted. Two apps at once |
+| Links from `Math.random`, and a payload drawn as HTML on the event page, passed | Accepted |
+| The way the test loaded routes may not work on Windows | Accepted. Ordinary imports |
+| Giving up on saving after 2 tries, not 3 | **Not tested.** Either is fine |
+| `room comes back` in `worker.test.ts` fails on a very busy computer | **Not changed.** It is older, and passes otherwise |

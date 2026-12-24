@@ -639,6 +639,33 @@ describe('sending again', () => {
     expect(await claimOne(pool, store.orders)).toMatchObject({ deliveryId: seen.id, kind: 'resend', number: 2 });
   });
 
+  test('to an app on hold, it leads to a probe at once, and to only one', async () => {
+    const store = await createStore(pool);
+    const [event] = await turnDown(store, 1);
+    await startHold(pool, store);
+    const due = async () => (await appsWithWork(pool)).includes(store.orders);
+    expect(await due()).toBe(false);
+
+    const seen = await deliveryOf(pool, event!, store.orders);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
+    expect(await due()).toBe(true);
+    expect((await claimOne(pool, store.orders)).kind).toBe('probe');
+    expect(await due()).toBe(false);
+    expect((await appRow(pool, store.orders)).held_at).not.toBeNull();
+  });
+
+  test('to an app on hold that asked us to wait, it waits', async () => {
+    const store = await createStore(pool);
+    const [event] = await turnDown(store, 1);
+    await startHold(pool, store);
+    await elapse(pool, 11);
+    await answer(pool, await claim(pool, store.orders), 429, '600');
+    const seen = await deliveryOf(pool, event!, store.orders);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
+    expect(await appsWithWork(pool)).not.toContain(store.orders);
+    expect(await claim(pool, store.orders)).toEqual([]);
+  });
+
   test('a press from an out-of-date page does nothing once it has been tried since', async () => {
     const store = await createStore(pool);
     const [event] = await turnDown(store, 1);

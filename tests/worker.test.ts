@@ -1,8 +1,9 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type pg from 'pg';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { openPool, transaction } from '@/lib/db';
+import { openAppAlert } from '@/lib/engine/alerts';
 import { claim } from '@/lib/engine/lane';
 import { LARGE_PRACTICE_BYTES_IN_FLIGHT, MAX_IN_FLIGHT, TIMEOUT_MS } from '@/lib/engine/policy';
 import { Worker } from '@/worker/worker';
@@ -148,6 +149,62 @@ describe('delivering', () => {
     await sendEvent(pool, store);
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(requests()).toBe(1);
+  });
+});
+
+describe('keeping its own promises', () => {
+  test('an answer that could not be saved is saved on the next try, and the event is not sent twice', async () => {
+    const store = await createStore(pool);
+    const requests = await serve(store.orders, (_, response) => response.writeHead(201).end('order 7 created'));
+    const event = await sendEvent(pool, store);
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await withTrigger(pool, 'attempts', 'update', `if new.status = 201 then raise exception 'database is busy'; end if`, async () => {
+      start();
+      await eventually('one try to save it failed', 4_000, () => failed.mock.calls.some(([text]) => text === 'Could not record an answer (try 1):'));
+      expect(await inState(store.orders, 'sending')).toBe(1);
+    });
+    failed.mockRestore();
+    await eventually('the answer is saved', 4_000, async () => (await inState(store.orders, 'accepted')) === 1);
+    const attempts = await attemptsOf(pool, (await deliveryOf(pool, event, store.orders)).id);
+    expect(attempts).toEqual([expect.objectContaining({ number: 1, status: 201, result: 'accepted', finished_at: expect.any(Date) })]);
+    expect(attempts[0].response_start.toString()).toBe('order 7 created');
+    expect(requests()).toBe(1);
+  });
+
+  test('starts at most 10 requests a second for each app, however fast it answers, and no app uses up another one\'s', async () => {
+    const store = await createStore(pool);
+    const arrived: Record<string, number[]> = { [store.orders]: [], [store.analytics]: [] };
+    for (const [app, times] of Object.entries(arrived)) {
+      await serve(app, (_, response) => {
+        times.push(performance.now());
+        response.end('ok');
+      });
+    }
+    await sendEvents(pool, store, 35);
+    start();
+    await eventually('all have arrived', 12_000, () => Object.values(arrived).every((times) => times.length === 35));
+    for (const times of Object.values(arrived)) {
+      // 10 at once, then 10 more each second. A little slack for a busy computer.
+      expect(times[10]! - times[0]!).toBeGreaterThan(900);
+      expect(times[20]! - times[0]!).toBeGreaterThan(1_800);
+      expect(times[30]! - times[0]!).toBeGreaterThan(2_800);
+      // Sharing one limit, two apps would need 6 seconds for this.
+      expect(times[30]! - times[0]!).toBeLessThan(5_000);
+    }
+  });
+
+  test('says that it is alive on every tick, also while an app and a message address hang', async () => {
+    const store = await createStore(pool);
+    const stuck = await listen(hangs);
+    await serve(store.orders, hangs);
+    await sendEvent(pool, store);
+    await pool.query('update workspaces set practice = false, alert_url = $1', [stuck.address]);
+    await openAppAlert(pool, store.orders, 'refusing', 401);
+    const seen = async () => (await pool.query('select seen_at from worker_status')).rows[0]?.seen_at.getTime() ?? 0;
+    start();
+    await eventually('both hang', 4_000, async () => stuck.requests() === 1 && (await inState(store.orders, 'sending')) === 1);
+    const first = await seen();
+    await eventually('two more ticks', 4_000, async () => (await seen()) >= first + 1_900);
   });
 });
 
