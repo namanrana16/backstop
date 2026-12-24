@@ -128,13 +128,13 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
       {!delivery.removed && delivery.state === 'dismissed' && delivery.dismissedAt && <p>You said you handled this at {clock(delivery.dismissedAt)}, so we stopped sending it.</p>}
       {delivery.state === 'waiting' && (
         <p>
-          {paused ? 'Queued until the worker returns.' : delivery.held
+          {paused ? 'Saved here until we are sending again.' : delivery.held
             ? `${delivery.app} is on hold, so this waits its turn. ${nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: 'held' }, at)}`
             : nextTryText({ nextTry: delivery.nextTry, sending: 0, heldSince: null }, at)}
         </p>
       )}
       <Timeline eventId={eventId} delivery={delivery} />
-      {canResend && paused && <p>Sending again is paused until the worker returns.</p>}
+      {canResend && paused && <p>You can send it again once we are sending.</p>}
       {!asking && (canResend || canDismiss) && (
         <div className={styles.ask}>
           {canResend && (

@@ -35,6 +35,12 @@ export default function EventsPage() {
 
 const number = (value: number) => value.toLocaleString('en');
 
+/**
+ * It has to stay the same function. SWR starts its countdown again for a new one, and this page is drawn twice
+ * a second, so written in place it never got to zero: the list stood still.
+ */
+const askAgainAfter = (pages?: Page[]) => ((pages?.length ?? 1) > 1 ? 6_000 : 2_000);
+
 const STATES = [
   ['', 'All'],
   ['open', 'On the way'],
@@ -71,7 +77,7 @@ function Events() {
     },
     async (path: string) => ({ ...(await request<Omit<Page, 'path'>>(path)), path }),
     // New events push older ones onto the next page, so every page shown is asked for again.
-    { refreshInterval: (pages) => ((pages?.length ?? 1) > 1 ? 6_000 : 2_000), revalidateAll: true, keepPreviousData: true, ...retryOptions },
+    { refreshInterval: askAgainAfter, revalidateAll: true, keepPreviousData: true, ...retryOptions },
   );
   useEffect(() => {
     document.title = 'Events, Backstop';
@@ -315,7 +321,7 @@ function Row({ event, apps, href }: { event: EventRow; apps: Column[]; href: str
     <li className={styles.row}>
       <time dateTime={event.receivedAt}>{clock(event.receivedAt, true)}</time>
       <div className={styles.what}>
-        <Link href={href}>{typeName(event.type)}</Link>
+        <Link href={href}><Name>{typeName(event.type)}</Name></Link>
         <span className="quiet small">{SOURCE_NAMES[event.source]}</span>
       </div>
       <div className={styles.who}>

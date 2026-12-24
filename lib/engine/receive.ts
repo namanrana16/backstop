@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { adapters } from '../sources';
 import type { Description, Incoming } from '../sources/types';
-import type { SourceKind } from '../types';
+import type { NoRoom, SourceKind } from '../types';
 import { ALL_PRACTICE_BYTES, PRACTICE_BYTES, PRACTICE_EVENTS } from './policy';
 
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -48,10 +48,10 @@ export async function readBody({ body, headers }: Request): Promise<Buffer | nul
 }
 
 /** What the database says when there is no room. */
-const FULL: Record<string, string> = {
-  BS001: 'This practice store is full. Press "Start over" to empty it.',
-  BS002: 'There is no room for more practice events right now. Try again later.',
-  BS003: 'The practice stores opened from your connection are full together. Press "Start over" in one of them.',
+const FULL: Record<string, { why: NoRoom; text: string }> = {
+  BS001: { why: 'store', text: 'This practice store is full. Press "Start over" to empty it.' },
+  BS002: { why: 'everyone', text: 'There is no room for more practice events right now. Try again later.' },
+  BS003: { why: 'visitor', text: 'The practice stores opened from your connection are full together. Press "Start over" in one of them.' },
 };
 
 /**
@@ -79,7 +79,10 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     return { status: 200, body: { id: saved.id, repeat: saved.repeat } };
   } catch (error) {
     const full = FULL[(error as { code?: string }).code ?? ''];
-    if (full) return refuse(429, full);
+    if (full) {
+      await noteTurnedAway(pool, request.token, full.why);
+      return refuse(429, full.text);
+    }
     console.error('Could not save an event:', (error as Error).message);
     return refuse(503, "We couldn't save this event. Please send it again.");
   }
@@ -131,6 +134,17 @@ function describe(kind: SourceKind, { raw, headers }: Incoming): Description {
     console.error(`Could not read a ${kind} event:`, (error as Error).message);
     return { id: null, type: 'unknown', customerName: null, customerEmail: null, orderRef: null };
   }
+}
+
+/** So that Now can say it. Not worth failing for, and not worth a write for each request of a flood. */
+async function noteTurnedAway(pool: pg.Pool, token: string, why: NoRoom) {
+  await pool.query(
+    `update workspaces w set refused_at = now(), refused_why = $2 from sources s
+     where s.token = $1 and w.id = s.workspace_id
+       -- "Start over" may have emptied it since. An empty store has room for any event.
+       and ($2 <> 'store' or w.used_events > 0) and (w.refused_at is null or w.refused_at < now() - interval '1 minute')`,
+    [token, why],
+  ).catch((error: Error) => console.error('Could not note that an event was turned away:', error.message));
 }
 
 const KEPT_HEADERS = /^(content-type|user-agent|idempotency-key|stripe-|x-shopify-|x-github-|x-hub-|webhook-)/;

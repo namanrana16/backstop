@@ -1,4 +1,4 @@
-import type { AlertKind, AttemptKind, DeliveryState, PracticeMode, Result, SourceKind } from './types';
+import type { AlertKind, AttemptKind, DeliveryState, NoRoom, PracticeMode, Result, SourceKind } from './types';
 
 // What the pages receive. Times are ISO text from the database clock.
 
@@ -39,6 +39,8 @@ export interface AlertView {
   openedAt: string;
   /** What the app said about the last event it turned down. */
   said: string | null;
+  /** Which kind of sender, if it is about one. */
+  sender: SourceKind | null;
   message: 'sent' | 'sending' | 'failing' | 'no_address' | 'cooldown' | 'stopped';
 }
 
@@ -88,6 +90,8 @@ export interface NowView {
   gaps: { from: string; to: string }[];
   /** Whether some of what was refused has to be sent again by hand: GitHub doesn't do it by itself. */
   resendGitHub: boolean;
+  /** When an event was last turned away because a practice store had no room, if that was within the hour. */
+  turnedAway: { at: string; why: NoRoom } | null;
   inbox: { id: string; text: string; receivedAt: string }[];
 }
 

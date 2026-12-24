@@ -119,6 +119,7 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
        al.token, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
+       (select kind from sources where id = al.source_id) as sender,
        ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest,
        (select last_good_at > bad_signature_at from sources where id = al.source_id) as proven
      from booked al ${rejectionSummary}`,

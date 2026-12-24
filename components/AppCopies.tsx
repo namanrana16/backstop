@@ -76,7 +76,7 @@ function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
 }
 
 function State({ app, at, paused }: Lane) {
-  const next = paused ? 'Queued until the worker returns.' : nextTryText(app, at);
+  const next = paused ? 'Saved here until we are sending again.' : nextTryText(app, at);
   if (app.heldSince) {
     return (
       <>

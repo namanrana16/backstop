@@ -97,6 +97,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 | 100 stores in 10 minutes, from everyone | A message to try again in a few minutes |
 | 50 MB in all the stores opened from one connection | New events there are refused until you press "Start over" in one of them |
 | 300 MB in all practice stores together | New practice events are refused until space is freed |
+| 5,000 repeated tries a store, from "Send again" and "Try now" | Those buttons say so, until you press "Start over" |
 | "100 in 10 seconds" once every 30 seconds for each store | How many seconds to wait |
 | 64 MB of practice events being sent at once | Large practice events may wait a few seconds for their turn when several visitors send them together. Nothing is lost, and ordinary ones aren't held up |
 
@@ -135,14 +136,14 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 - If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.
 - In a workspace with thousands of events, search reads them all.
-- Smaller things we know of are in [review 11](docs/design/reviews/11-end-to-end.md), and what became of each in [review 12](docs/design/reviews/12-remediation.md).
+- Smaller things we know of are in [review 11](docs/design/reviews/11-end-to-end.md), and what became of each in [review 12](docs/design/reviews/12-remediation.md) and [review 13](docs/design/reviews/13-against-the-brief.md).
 - The hourly cleanup of old practice stores can collide with a delivery to one of them. It then waits another hour.
 
 **Checked, and not checked**
 
-- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 12](docs/design/reviews/12-remediation.md).
+- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 13](docs/design/reviews/13-against-the-brief.md).
 - Only on a test machine: a whole day at a made-up store, with an app's server and our worker switched off in turn (all 162 events reached both apps), the database stopped in the middle of traffic (nothing lost), 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
-- In a real browser, but by hand and not in the tests: the header from 320 px up, going offline, typing dates, the keyboard focus after each button, and names of 300 letters or written from right to left.
+- In a real browser, but by hand and not in the tests: the header from 320 px up, going offline, typing dates, the Events list refreshing by itself, the keyboard focus after each button, and names of 300 letters or written from right to left.
 - Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.
 
 ## Assumptions

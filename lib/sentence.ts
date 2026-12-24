@@ -1,6 +1,6 @@
 import type { AlertView, AppView, NowView } from './view';
 import { readAnswer, RECORD_DAYS } from './engine/policy';
-import type { AlertKind } from './types';
+import type { AlertKind, NoRoom, SourceKind } from './types';
 
 // Section 4 of the spec: the one sentence that says how things are. Pure, so every line can be tested.
 
@@ -73,6 +73,17 @@ export function workerPaused(view: Pick<NowView, 'at' | 'workerSeenAt'>) {
   return !view.workerSeenAt || secondsBetween(view.workerSeenAt, view.at) > WORKER_MISSING_SECONDS;
 }
 
+const NO_ROOM: Record<NoRoom, string> = {
+  store: 'This practice store has too little room left. Press "Start over" on the Practice panel to empty it.',
+  visitor: 'The practice stores opened from your connection are full together. Press "Start over" in one of them.',
+  everyone: 'All practice stores together are full. Try again later: old ones are cleared every hour.',
+};
+
+/** Custom is a script of her own, so it has no list to look in. */
+const whereLargeOnesAre = (sender: SourceKind | null, about: string, n: number) => (sender === 'custom'
+  ? 'Whatever sent it was told so (413). Have it send less at a time.'
+  : `Look for ${n === 1 ? 'it' : 'them'} in ${about}'s own list of deliveries.`);
+
 /** The first line that is true, in the order of the table in section 4. */
 export function describe(view: NowView, clock: (iso: string) => string): Sentence {
   const lead = mainStatus(view, clock);
@@ -143,12 +154,22 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     };
   }
 
+  if (view.turnedAway) {
+    return {
+      tone: 'needs_you',
+      text: `We turned an event away at ${clock(view.turnedAway.at)}: there was no room for it.`,
+      detail: NO_ROOM[view.turnedAway.why],
+    };
+  }
+
   const [signature] = alertsOf('signatures');
   if (signature) {
     return {
       tone: 'needs_you',
       text: `${count(signature.count, 'request')} to your ${signature.about} address had a signature that doesn't match.`,
-      detail: `We turned ${signature.count === 1 ? 'it' : 'them'} away. If you changed the secret at ${signature.about}, change it here too.`,
+      detail: `We turned ${signature.count === 1 ? 'it' : 'them'} away. ${view.practice
+        ? 'The secret of a practice store is made up. Copy it from Practice, then "Use your own script", and sign with it.'
+        : `If you changed the secret at ${signature.about}, whoever runs Backstop has to change it here too.`}`,
       alertId: signature.id,
     };
   }
@@ -157,7 +178,7 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     return {
       tone: 'needs_you',
       text: `${count(large.count, 'request')} to your ${large.about} address ${large.count === 1 ? 'was' : 'were'} over 4 MB, so we couldn't keep ${large.count === 1 ? 'it' : 'them'}.`,
-      detail: `Look for ${large.count === 1 ? 'it' : 'them'} in ${large.about}'s own list of deliveries.`,
+      detail: whereLargeOnesAre(large.sender, large.about, large.count),
       alertId: large.id,
     };
   }
@@ -260,15 +281,19 @@ export interface EndedHold {
   open: number;
   /** 0 as well when it is an app whose customers wouldn't notice. */
   customers: number;
+  /** Newer events it hasn't taken, if it has taken nothing since. */
+  failing: number;
 }
 
 /** The message after an outage that healed by itself. It asks nothing of her, but says whom it touched. */
-export function holdSummary({ about, holds, seconds, events, accepted, rejected, open, customers }: EndedHold): string {
+export function holdSummary({ about, holds, seconds, events, accepted, rejected, open, customers, failing }: EndedHold): string {
   const long = holds === 1 ? `for ${duration(seconds)}` : `${holds} times, ${duration(seconds)} in all`;
   const touched = customers === 0 ? '' : customers === 1
     ? ' 1 customer was affected and is on the follow-up list.'
     : ` ${count(customers, 'customer')} were affected: they are on the follow-up list.`;
-  return `${about} is back. It was on hold ${long}. ${whatWaited(events, accepted, rejected, open)}${touched}`;
+  const waited = `${whatWaited(events, accepted, rejected, open)}${touched}`;
+  if (!failing) return `${about} is back. It was on hold ${long}. ${waited}`;
+  return `${about} was on hold ${long}. ${waited} It isn't taking ${failing === 1 ? 'a newer event' : `${count(failing, 'newer event')}`}, and we keep trying.`;
 }
 
 function whatWaited(events: number, accepted: number, rejected: number, open: number): string {
@@ -285,7 +310,7 @@ function whatWaited(events: number, accepted: number, rejected: number, open: nu
 }
 
 /** The text sent to Riya's message address. It has to make sense on its own, in a phone notification. */
-export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null; proven?: boolean | null }): string {
+export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null; proven?: boolean | null; sender?: SourceKind | null }): string {
   const { kind, closing, about, last_status: status, count: n, rejected = 0 } = message;
   const them = n === 1 ? 'it' : 'them';
   const refused = refusal(about, status, message.latest === undefined ? status : message.latest);
@@ -311,7 +336,7 @@ export function alertMessage(message: { kind: AlertKind; closing: boolean; about
     case 'too_large':
       return closing
         ? `No more requests over 4 MB to your ${about} address.`
-        : `${count(n, 'request')} to your ${about} address ${n === 1 ? 'was' : 'were'} over 4 MB, so we couldn't keep ${them}. Look for ${them} in ${about}'s own list of deliveries.`;
+        : `${count(n, 'request')} to your ${about} address ${n === 1 ? 'was' : 'were'} over 4 MB, so we couldn't keep ${them}. ${whereLargeOnesAre(message.sender ?? null, about, n)}`;
     case 'held':
       return '';
   }

@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { NEWEST_FAILURE } from './events';
 import { ACCEPTED_LATE, followUp } from './followup';
-import { RECORD_DAYS } from './engine/policy';
+import { RECORD_DAYS, TURNED_AWAY_SHOWN_MINUTES } from './engine/policy';
 import { alertCount, coolingDown, exhausted, rejectionSummary } from './engine/messages';
 import type { AlertView, AppView, NowView } from './view';
 
@@ -33,7 +33,9 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
                 and exists (select 1 from deliveries d where d.event_id = events.id and d.state = 'dismissed'))::int as dismissed_today,
               count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent,
               exists (select 1 from sources where workspace_id = $1 and kind = 'github') as github,
-              exists (select 1 from deliveries d join apps a on a.id = d.app_id where a.workspace_id = $1 and d.state = 'dismissed') as dismissed
+              exists (select 1 from deliveries d join apps a on a.id = d.app_id where a.workspace_id = $1 and d.state = 'dismissed') as dismissed,
+              (select json_build_object('at', refused_at, 'why', refused_why) from workspaces
+               where id = $1 and refused_at > now() - interval '${TURNED_AWAY_SHOWN_MINUTES} minutes') as turned_away
        from events where workspace_id = $1`,
       [workspace.id],
     ),
@@ -45,7 +47,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
       `select greatest(from_at, w.created_at) as from_at, to_at from gaps join workspaces w on w.id = $1
        where to_at > w.created_at and to_at > now() - interval '${GITHUB_RESEND_DAYS} days' order by to_at desc limit 3`, [workspace.id]),
   ]);
-  const { at, worker, events, today, dismissed_today: dismissedToday, unsent, github, dismissed } = totals.rows[0];
+  const { at, worker, events, today, dismissed_today: dismissedToday, unsent, github, dismissed, turned_away: turnedAway } = totals.rows[0];
   return {
     at: at.toISOString(),
     name: workspace.name,
@@ -58,6 +60,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     eventsToday: today,
     dismissedToday,
     dismissed,
+    turnedAway: turnedAway && { ...turnedAway, at: new Date(turnedAway.at).toISOString() },
     unsent,
     gaps: gaps.rows.map((row) => ({ from: row.from_at.toISOString(), to: row.to_at.toISOString() })),
     // A practice store's GitHub is made up.
@@ -119,7 +122,7 @@ async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertVie
     `select al.id, al.kind, al.app_id, al.opened_at, al.open_sent_at, al.send_error, w.alert_url,
             (${coolingDown}) as cooldown, coalesce(${exhausted}, false) as stopped,
             case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
-            coalesce(a.name, s.name) as about,
+            coalesce(a.name, s.name) as about, s.kind as sender,
             ${alertCount} as count,
             case when al.kind = 'turned_down' and rejected.status is not null then (
               select t.response_start from deliveries d join attempts t on t.delivery_id = d.id
@@ -137,6 +140,7 @@ async function readAlerts(pool: pg.Pool, workspace: Workspace): Promise<AlertVie
     kind: row.kind,
     appId: row.app_id,
     about: row.about,
+    sender: row.sender,
     status: row.last_status,
     count: row.count,
     openedAt: row.opened_at.toISOString(),

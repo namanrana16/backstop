@@ -99,7 +99,8 @@ Show the first line that is true:
 | An app is refusing | Orders app is answering 401 Unauthorized. 12 events are safe here. Check its signing secret. We'll carry on by ourselves once it accepts one. <br>If its latest answer is something else: Orders app was answering 401 Unauthorized. Now it answers 503 Service Unavailable. |
 | Undelivered for over 30 minutes | Orders app hasn't taken 212 events for over 34 minutes. They're safe here. It needs a look. <br>Newer events aren't counted as overdue: All 230 events still on the way are safe here. |
 | An app turned events down | Orders app turned down 3 events with 422. Fix the cause, then send them again. |
-| Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match, so we didn't take them. Check the secret for Stripe. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's recent deliveries. |
+| A practice store had no room, in the last hour | We turned an event away at 09:12: there was no room for it. This practice store has too little room left. Press "Start over" on the Practice panel to empty it. <br>Two other limits have their own advice: all of one visitor's stores together, and everyone's. |
+| Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match. We turned them away. If you changed the secret at Stripe, whoever runs Backstop has to change it here too. <br>In a practice store, where secrets are made up: where to copy it from. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's own list of deliveries. <br>Custom has no such list: Whatever sent it was told so (413). |
 | A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
 | Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
 | Held in the last 7 days, now clear | Orders app is back. Deliveries were on hold from 02:14 to 02:34. 37 events were accepted late. (Under 2 minutes: "for 22 seconds". Not if its last answer was a no) |
@@ -210,8 +211,9 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 
 **A hold of 5 minutes or more is told once, when it is over.** Otherwise the 20-minute outage in the brief would end without a word, and she would only learn whom to write to by opening the page. "Orders app is back. It was on hold for 20 minutes. All 40 events that waited are accepted now. 12 customers were affected: they are on the follow-up list."
 
-- It counts the events that waited while the app was on hold. Not what she handled herself, and not what was turned down before.
+- It counts the events that waited while the app was on hold, also one she has sent again since. Not what she handled herself, and not what was turned down before. One exception: an event that had never been answered, that she handled before the hold and sent again right after it, counts as well.
 - It goes out once all of them are settled, or 10 minutes after the hold ended, and then says how many are still on their way. Never while the app is on hold again, or refuses.
+- It says "is back" only if that is still so. If the app has given newer events no answer and taken nothing since, but isn't on hold yet, it says "Orders app was on hold for 20 minutes. … It isn't taking 2 newer events, and we keep trying."
 - At most one an hour for each app. Holds that end in between are told together: "It was on hold 3 times, 41 minutes in all."
 - Customers are counted as in section 6, and only for apps they notice.
 - If an outage lasted over 30 minutes she gets this as well as "Nothing is overdue any more". That one says it is over. This one says whom it touched.
@@ -436,7 +438,7 @@ Ten tables. Ids are `uuid`. Times are `timestamptz`, always set by the database 
 
 | Table | Columns |
 |---|---|
-| `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, burst_at, last_seen_at, created_at |
+| `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, burst_at, refused_at and refused_why (the last event with no room), last_seen_at, created_at |
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
 | `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after, removed_at |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
@@ -473,6 +475,7 @@ Keep only useful headers: content type, user agent, and the sender's own. Never 
 |---|---|
 | 5,000 events or 5 MB a store, then 429 with a plain reason | 100 sample events come to about 0.4 MB. One event of 4 MB still fits |
 | 300 MB in all stores together, then 429 | Leaves room in a 500 MB database to finish what was accepted. Not the size of the database, which doesn't shrink when events are deleted |
+| 5,000 tries caused by the buttons in a store, then those answer 429 | Every try is kept, and none of the limits above counts it. By pressing them all day one visitor could have filled the database, which real stores share. Our own retries don't count: a hold tries one event at a time, and a practice app works again after 45 minutes |
 | 10 stores a visitor in 24 hours, and 50 MB in all of theirs together | Stores last a week, so ten a day alone would let one visitor collect 60 and fill the 300 MB. With both it takes six |
 | 100 stores in 10 minutes, from everyone | A flood from many addresses can keep others out for 10 minutes after it stops, not an hour |
 | 64 MB of events on their way at once, in the worker | Section 13 |
@@ -697,6 +700,10 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 41. An app gets the sender's event headers only from a source of that sender, and never a signature.
 42. A removed app gets nothing more and is in no list of apps, nothing it never took is called arrived or accepted, also when an event arrives at the same moment. What waited is handled, its alerts end without a message, other apps notice nothing, and its history stays. Nothing happens without `--yes`, or while something is being sent to it.
 43. `backfill` sends the oldest event first.
+44. Now never says "All quiet" within an hour of turning an event away for lack of room, and says which limit it was. "Start over" clears it.
+45. After 5,000 tries that the buttons caused, a practice store refuses more, whichever button asks. Our own retries don't count.
+46. The message about an ended hold doesn't say "is back" while the app gives newer events no answer, and counts what she sent again meanwhile.
+47. The Events page asks again every 2 seconds, also while the clock beside it redraws the page. Checked in a browser, not in the tests: section 16 has none that open one.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

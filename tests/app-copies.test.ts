@@ -18,7 +18,7 @@ function render(paused: boolean, changes: Partial<AppView> = {}) {
 
 test.each([null, at])('a paused worker queues deliveries even with heldSince = %s', (heldSince) => {
   const html = render(true, { heldSince });
-  expect(html).toContain('Queued until the worker returns');
+  expect(html).toContain('Saved here until we are sending again');
   expect(html).not.toMatch(/Sending now|Checking it now|on the way/);
   expect(html).toContain('Turned down 1 event');
   expect(html).toMatch(/<button[^>]*disabled[^>]*>Try now/);

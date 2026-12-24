@@ -28,7 +28,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
             </p>
           )}
         </div>
-        {people.length > 0 && <CopyList people={outstanding + late} />}
+        {people.length > 0 && <CopyList people={outstanding + late} mixed={outstanding > 0 && late > 0} />}
       </div>
 
       {people.length > 0 && (
@@ -67,7 +67,7 @@ function heading(outstanding: number, late: number): string {
   return 'No customer to follow up';
 }
 
-function CopyList({ people }: { people: number }) {
+function CopyList({ people, mixed }: { people: number; mixed: boolean }) {
   const { api } = useStore();
   const [copied, setCopied] = useState(false);
   /** The text, if the browser wouldn't take it. Some only allow copying in the very moment of the click. */
@@ -88,7 +88,8 @@ function CopyList({ people }: { people: number }) {
   return (
     <div className={styles.copy}>
       <Button busy={copy.busy} onClick={copy.run}>
-        {copied ? 'Copied' : `Copy ${count(people, 'customer')}`}
+        {/* Some of them may need nothing any more. The list says which. */}
+        {copied ? 'Copied' : mixed ? `Copy all ${people.toLocaleString('en')}, each with its state` : `Copy ${count(people, 'customer')}`}
       </Button>
       {copy.error && <p role="alert">{copy.error}</p>}
       {byHand !== null && (

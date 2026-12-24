@@ -156,6 +156,13 @@ describe('payloads', () => {
     }
     expect(JSON.parse(buildSample('big_push').body).commits).toHaveLength(40);
   });
+
+  // Searching for an order would find two people. With a hundred at once, four digits collide nearly every time.
+  it('two samples hardly ever share an order number', () => {
+    const orders = Array.from({ length: 100 }, () => JSON.parse(buildSample('order').body).order_number as number);
+    expect(new Set(orders).size).toBeGreaterThanOrEqual(98);
+  });
+
   it('keeps the others small', () => {
     for (const kind of ['payment', 'checkout', 'order', 'push'] as const) expect(size(kind)).toBeLessThan(8 * 1024);
   });

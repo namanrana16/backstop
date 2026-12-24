@@ -1,12 +1,17 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { POST as burst } from '@/app/api/w/[ws]/practice/burst/route';
 import { POST as dismissAll } from '@/app/api/w/[ws]/apps/[id]/dismiss-all/route';
+import { POST as sendAll } from '@/app/api/w/[ws]/apps/[id]/send-all-again/route';
+import { POST as sendThese } from '@/app/api/w/[ws]/apps/[id]/send-these-again/route';
+import { POST as tryAppNow } from '@/app/api/w/[ws]/apps/[id]/try-now/route';
+import { POST as sendOneAgain } from '@/app/api/w/[ws]/deliveries/[id]/send-again/route';
 import { database } from '@/lib/db';
 import { sweepAlerts } from '@/lib/engine/alerts';
 import { emptyStore } from '@/lib/engine/lane';
+import { PRACTICE_REPEATS } from '@/lib/engine/policy';
 import { findWorkspace, type Workspace } from '@/lib/now';
 import { sendBurst, sendOne, setMode, simulateOutage } from '@/lib/practice/practice';
-import { alertsOf, appRow, sendEvent } from './engine-helpers';
+import { alertsOf, appRow, deliveryOf, sendEvent } from './engine-helpers';
 import { createStore, elapse, type Store, useDatabase } from './helpers';
 import { testDatabaseUrl } from './test-database';
 
@@ -118,4 +123,50 @@ test('"I\'ve handled these" without a time we can read is refused, and never mea
     expect(answer.status).toBe(400);
     expect((await answer.json()).error).toMatch(/^Refresh/);
   }
+});
+
+describe('sending again and again', () => {
+  const params = (id: string) => ({ params: Promise.resolve({ ws: store.token, id }) });
+  const press = (body: object = {}) => new Request('http://backstop.test', { method: 'POST', body: JSON.stringify(body) });
+  const BUTTONS: [string, (delivery: string) => Promise<Response>][] = [
+    ['one event', (delivery) => sendOneAgain(press(), params(delivery))],
+    ['all of them', () => sendAll(press({ version: '0' }), params(store.orders))],
+    ['these', () => sendThese(press({ asOf: '2099-01-01T00:00Z' }), params(store.orders))],
+    ['try now', () => tryAppNow(press(), params(store.orders))],
+  ];
+  /** As many tries as a store may have after the first ones, less `spare`. */
+  async function wornOut(spare = 0): Promise<string> {
+    const event = await sendEvent(pool, store);
+    await pool.query(
+      `insert into attempts (delivery_id, number, kind, finished_at, result)
+       select d.id, n, 'resend', now(), 'turned_down' from deliveries d, generate_series(2, $3::int + 1) n where d.event_id = $1 and d.app_id = $2`,
+      [event, store.orders, PRACTICE_REPEATS - spare]);
+    return (await deliveryOf(pool, event, store.orders)).id;
+  }
+
+  // Tries aren't counted as space, and the 500 MB are shared with real stores.
+  test.each(BUTTONS)('ends at a limit, and says what to do: %s', async (_, button) => {
+    const refused = await button(await wornOut());
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error).toMatch(/sent events again 5,000 times.*Start over/);
+  });
+
+  test.each(BUTTONS)('works below it, and in a real workspace always: %s', async (_, button) => {
+    expect((await button(await wornOut(1))).status).toBe(200);
+    await pool.query('update workspaces set practice = false');
+    expect((await button(await wornOut())).status).toBe(200);
+  });
+
+  // An outage makes many events fail once. That isn't her pressing anything.
+  test.each(['first', 'retry'])('a try of kind "%s" doesn\'t count', async (kind) => {
+    const delivery = await wornOut();
+    await pool.query('update attempts set kind = $1', [kind]);
+    expect((await sendOneAgain(press(), params(delivery))).status).toBe(200);
+  });
+
+  test('"Start over" gives a fresh start', async () => {
+    await wornOut();
+    await emptyStore(pool, store.workspaceId);
+    expect((await sendThese(press({ asOf: '2099-01-01T00:00Z' }), params(store.orders))).status).toBe(200);
+  });
 });

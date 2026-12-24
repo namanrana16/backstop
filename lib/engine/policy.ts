@@ -99,6 +99,10 @@ export const STORES_PER_VISITOR_A_DAY = 10;
 /** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */
 export const STORES_PER_WINDOW = 100;
 export const STORES_WINDOW_MINUTES = 10;
+/** Tries that the buttons in a store may cause. They take space that the limits above don't count. */
+export const PRACTICE_REPEATS = 5_000;
+/** How long Now goes on saying that an event was turned away for lack of room. */
+export const TURNED_AWAY_SHOWN_MINUTES = 60;
 /** The button that sends 100 at once. */
 export const BURST_EVERY_SECONDS = 30;
 /** Then a practice app works again by itself. Longer than OVERDUE_SECONDS, or nobody could see that alert. */

@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { Problem } from '../api';
 import { adapters } from '../sources';
-import { BURST_EVERY_SECONDS, PRACTICE_MODE_MINUTES } from '../engine/policy';
+import { BURST_EVERY_SECONDS, PRACTICE_MODE_MINUTES, PRACTICE_REPEATS } from '../engine/policy';
 import { count } from '../sentence';
 import type { PracticeMode, SourceKind } from '../types';
 import type { Workspace } from '../now';
@@ -18,6 +18,19 @@ export const SAMPLES: SampleKind[] = ['payment', 'checkout', 'order', 'push', 'b
 
 export function requirePractice(workspace: Workspace) {
   if (!workspace.practice) throw new Problem(403, 'This only works in a practice store.');
+}
+
+/**
+ * Every try is kept, so without this one visitor could fill the database by pressing "Send again" for a day. Counts
+ * what the buttons cause: "Try now" on a held app is a probe. Our own retries end with the practice mode.
+ */
+export async function checkRepeats(pool: pg.Pool, workspace: Workspace) {
+  if (!workspace.practice) return;
+  const { rows } = await pool.query<{ full: boolean }>(
+    `select count(*) >= $2 as full from (
+       select from apps a join deliveries d on d.app_id = a.id join attempts t on t.delivery_id = d.id
+       where a.workspace_id = $1 and t.kind in ('resend', 'probe') limit $2) repeats`, [workspace.id, PRACTICE_REPEATS]);
+  if (rows[0]!.full) throw new Problem(429, `This practice store has sent events again ${count(PRACTICE_REPEATS, 'time')}, which is as many as it can keep. Press "Start over" to empty it.`);
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

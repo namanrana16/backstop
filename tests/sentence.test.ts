@@ -11,10 +11,10 @@ const app = (changes: Partial<AppView> = {}): AppView => ({
   open: 0, sending: 0, needsYou: 0, dismissed: 0, extraFailed: 0, rejectionVersion: '0', rejectedAsOf: null, rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
 });
 const alert = (changes: Partial<AlertView>): AlertView => ({
-  id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,
+  id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, sender: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, turnedAway: null, inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -26,6 +26,27 @@ group('the sentence', () => {
     expect(say({})).toMatchObject({ tone: 'calm', text: 'All quiet.', detail: '214 events in the last 24 hours, all accepted.' });
     expect(say({ apps: [app(), app({ id: 'b', open: 1 })] }).tone).not.toBe('calm');
     expect(say({ apps: [app(), app({ id: 'b', needsYou: 1 })] }).tone).toBe('needs_you');
+  });
+
+  test('is not calm while a full store turns events away, and says what helps', () => {
+    const turnedAway = (why: 'store' | 'visitor' | 'everyone') => say({ turnedAway: { at: ago(120), why } });
+    expect(turnedAway('store')).toMatchObject({ tone: 'needs_you', text: 'We turned an event away at 02:58: there was no room for it.' });
+    expect(turnedAway('store').detail).toMatch(/practice store has too little room left.*Start over/);
+    expect(turnedAway('visitor').detail).toMatch(/opened from your connection.*Start over/);
+    expect(turnedAway('everyone').detail).not.toContain('Start over');
+    // What an app turned down is about events we have, and can be acted on. It goes first.
+    expect(say({ turnedAway: { at: ago(120), why: 'store' }, apps: [app({ needsYou: 1 })] }).text).toContain('turned down');
+  });
+
+  test('advice about a request we turned away can be followed', () => {
+    const signature = alert({ kind: 'signatures', appId: null, about: 'Stripe', sender: 'stripe', status: null });
+    expect(say({ alerts: [signature] }).detail).toMatch(/made up.*Practice.*Use your own script/);
+    expect(say({ alerts: [signature], practice: false }).detail).toMatch(/changed the secret at Stripe.*whoever runs Backstop/);
+    const large = alert({ kind: 'too_large', appId: null, about: 'GitHub', sender: 'github', status: null });
+    expect(say({ alerts: [large] }).detail).toBe("Look for it in GitHub's own list of deliveries.");
+    // Custom is her own script. It has no such list.
+    expect(say({ alerts: [{ ...large, about: 'Till', sender: 'custom' }] }).detail).toBe('Whatever sent it was told so (413). Have it send less at a time.');
+    expect(alertMessage({ kind: 'too_large', closing: false, about: 'Till', sender: 'custom', last_status: null, count: 2 })).not.toContain('own list');
   });
 
   test('does not call dismissed events accepted', () => {
@@ -180,7 +201,7 @@ test('a time when our own database was out of reach says "may", and mentions Git
 });
 
 test('the message after a hold, for one event and for thousands', () => {
-  const hold = { about: 'Orders app', holds: 1, seconds: 1200, events: 1, accepted: 1, rejected: 0, open: 0, customers: 1 };
+  const hold = { about: 'Orders app', holds: 1, seconds: 1200, events: 1, accepted: 1, rejected: 0, open: 0, customers: 1, failing: 0 };
   expect(holdSummary(hold)).toBe('Orders app is back. It was on hold for 20 minutes. The event that waited is accepted now. 1 customer was affected and is on the follow-up list.');
   expect(holdSummary({ ...hold, accepted: 0, rejected: 1, customers: 0 })).toContain('The event that waited was turned down and needs you.');
   expect(holdSummary({ ...hold, events: 3000, accepted: 1500, rejected: 2, open: 1498, customers: 0 }))

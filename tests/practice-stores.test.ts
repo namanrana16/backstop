@@ -3,10 +3,11 @@ import { POST as open } from '@/app/api/workspaces/route';
 import { database } from '@/lib/db';
 import { emptyStore } from '@/lib/engine/lane';
 import { PracticeMemory } from '@/lib/engine/memory';
-import { LARGE_PRACTICE_BYTES_IN_FLIGHT, PRACTICE_BYTES, PRACTICE_BYTES_IN_FLIGHT, STORES_PER_VISITOR_A_DAY, STORES_PER_WINDOW } from '@/lib/engine/policy';
+import { ALL_PRACTICE_BYTES, LARGE_PRACTICE_BYTES_IN_FLIGHT, PRACTICE_BYTES, PRACTICE_BYTES_IN_FLIGHT, PRACTICE_EVENTS, STORES_PER_VISITOR_A_DAY, STORES_PER_WINDOW } from '@/lib/engine/policy';
 import { receive } from '@/lib/engine/receive';
+import { findWorkspace, readNow } from '@/lib/now';
 import { visitorOf } from '@/lib/visitor';
-import { count, json } from './engine-helpers';
+import { count, json, withTrigger } from './engine-helpers';
 import { createStore, type Store, storeOf, useDatabase } from './helpers';
 import { testDatabaseUrl } from './test-database';
 
@@ -171,4 +172,62 @@ test('the worker has a limit for large events, a higher one for the rest, and ge
   expect(memory.take(1)).toBe(false);
   memory.give(20 * MB);
   expect(fill(4 * MB)).toBe(4 * MB);
+});
+
+describe('events turned away for lack of room', () => {
+  const turnedAway = async (store: Store) => (await readNow(pool, (await findWorkspace(pool, store.token))!)).turnedAway;
+  const send = async (store: Store) => (await receive(pool, { token: store.sources.custom.token, raw: Buffer.from('{}'), headers: new Headers() })).status;
+
+  test('are on Now for an hour, with the reason, until "Start over"', async () => {
+    const store = await createStore(pool);
+    expect(await send(store)).toBe(200);
+    expect(await turnedAway(store)).toBeNull();
+    await pool.query('update workspaces set used_events = $1', [PRACTICE_EVENTS]);
+    expect(await send(store)).toBe(429);
+    expect(await turnedAway(store)).toEqual({ at: expect.any(String), why: 'store' });
+    await emptyStore(pool, store.workspaceId);
+    expect(await turnedAway(store)).toBeNull();
+    expect(await send(store)).toBe(200);
+
+    await pool.query('update worker_status set practice_bytes = $1', [ALL_PRACTICE_BYTES]);
+    expect(await send(store)).toBe(429);
+    expect(await turnedAway(store)).toMatchObject({ why: 'everyone' });
+    await pool.query(`update workspaces set refused_at = refused_at - interval '61 minutes'`);
+    expect(await turnedAway(store)).toBeNull();
+  });
+
+  test('leave nothing behind if "Start over" came in between', async () => {
+    const store = await createStore(pool);
+    await pool.query('update workspaces set used_events = $1', [PRACTICE_EVENTS]);
+    const waiting = async () => (await pool.query(`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)).rowCount;
+    const holder = await pool.connect();
+    await holder.query('begin');
+    await holder.query('select 1 from workspaces for no key update');
+    const refused = send(store);
+    await expect.poll(waiting).toBe(1);
+    const reset = emptyStore(pool, store.workspaceId);
+    await expect.poll(waiting).toBe(2);
+    await holder.query('commit');
+    holder.release();
+    expect(await refused).toBe(429);
+    await reset;
+    expect(await turnedAway(store)).toBeNull();
+  });
+
+  test('are still answered with the reason if we cannot write that down', async () => {
+    const store = await createStore(pool);
+    await pool.query('update workspaces set used_events = $1', [PRACTICE_EVENTS]);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await withTrigger(pool, 'workspaces', 'update', `raise exception 'boom'`, async () => expect(await send(store)).toBe(429));
+    logged.mockRestore();
+  });
+
+  test('a flood of them writes once a minute', async () => {
+    const store = await createStore(pool);
+    await pool.query('update workspaces set used_events = $1', [PRACTICE_EVENTS]);
+    await send(store);
+    const first = await turnedAway(store);
+    await send(store);
+    expect(await turnedAway(store)).toEqual(first);
+  });
 });

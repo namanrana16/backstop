@@ -290,7 +290,7 @@ export function emptyStore(pool: pg.Pool, workspaceId: string): Promise<void> {
       `update apps set practice_mode = 'working', practice_until = null, held_at = null, next_probe_at = null, failures_in_a_row = 0,
          last_accepted_at = null, last_status = null, last_result = null, resume_after = null
        where workspace_id = $1 and practice_mode is not null`, [workspaceId]);
-    await db.query(`update workspaces set used_events = 0, used_bytes = 0 where id = $1`, [workspaceId]);
+    await db.query(`update workspaces set used_events = 0, used_bytes = 0, refused_at = null, refused_why = null where id = $1`, [workspaceId]);
   });
 }
 

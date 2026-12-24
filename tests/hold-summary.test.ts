@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { sweepAlerts } from '@/lib/engine/alerts';
 import { claim, dismiss, sendAgain } from '@/lib/engine/lane';
+import { dueMessages } from '@/lib/engine/messages';
 import { receive } from '@/lib/engine/receive';
 import { alertsOf, answer, appRow, deliveriesOf, deliveryOf, drain, json, sendEvent, sendEvents, sendMessages, startHold, stripeHeaders, withTrigger } from './engine-helpers';
 import { createStore, elapse, useDatabase, type Store } from './helpers';
@@ -131,6 +132,18 @@ test('an event that arrived after the hold is not counted', async () => {
   expect(received).toEqual([expect.stringContaining('All 3 events')]);
 });
 
+test('nor one that arrived after the hold and that she sent again', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  const late = await sendEvent(pool, store);
+  await drain(pool, store.orders, 422);
+  const { id, tried_text } = await deliveryOf(pool, late, store.orders);
+  expect(await sendAgain(pool, store.workspaceId, id, tried_text)).toBe(1);
+  await drain(pool, store.orders, 200);
+  await run();
+  expect(received.filter((text) => text.includes('was on hold'))).toEqual([expect.stringContaining('All 3 events')]);
+});
+
 test('nor one it turned down before the hold and that she sent again after it', async () => {
   const old = await sendEvent(pool, store);
   await drain(pool, store.orders, 422);
@@ -154,6 +167,53 @@ test('one event that still fails does not keep the message from going out', asyn
   await elapse(pool, 11 * MINUTE);
   await run();
   expect(received).toEqual(['Orders app is back. It was on hold for 20 minutes. Of 3 events that waited, 2 are accepted and 1 is still on its way.']);
+});
+
+// "Orders app is back" would be the last thing she heard for half an hour.
+test('it does not say "is back" while the app gives a newer event no answer', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await sendEvent(pool, store);
+  await answer(pool, await claim(pool, store.orders), 503);
+  await run();
+  expect(received).toEqual([
+    "Orders app was on hold for 10 minutes. All 3 events that waited are accepted now. It isn't taking a newer event, and we keep trying.",
+  ]);
+});
+
+test('nor is it held against the app once it has taken another since', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  await sendEvents(pool, store, 2);
+  const [stubborn, fine] = await claim(pool, store.orders);
+  await answer(pool, [stubborn!], 503);
+  await answer(pool, [fine!], 200);
+  await run();
+  expect(received).toEqual([expect.stringMatching(/^Orders app is back/)]);
+});
+
+test('what she sends again while the message waits still counts as one that waited', async () => {
+  await hold(10 * MINUTE);
+  const [first, ...rest] = await deliveriesOf(pool, store.orders);
+  await answer(pool, await claim(pool, store.orders), 422);
+  const turnedDown = (await deliveriesOf(pool, store.orders)).find(({ state }) => state === 'needs_you');
+  expect([first, ...rest].map(({ id }) => id)).toContain(turnedDown.id);
+  await sendAgain(pool, store.workspaceId, turnedDown.id, (await deliveryOf(pool, turnedDown.event_id, store.orders)).tried_text);
+  await drain(pool, store.orders, 200);
+  await run();
+  expect(received.filter((text) => text.includes('is back'))).toEqual([expect.stringContaining('All 3 events')]);
+});
+
+test('a hold that began or ended while the message was on its way is told later, not lost', async () => {
+  await hold(10 * MINUTE);
+  await comeBack();
+  const [send] = await dueMessages(pool, site);
+  await hold(7 * MINUTE);
+  await comeBack();
+  await startHold(pool, store);
+  await send!();
+  const holds = (await pool.query(`select close_sent_at is not null as told from alerts where kind = 'held' order by opened_at`)).rows;
+  expect(holds.map(({ told }) => told)).toEqual([true, false, false]);
 });
 
 test('a summary that fails to be chosen does not cost her the other messages', async () => {
@@ -229,10 +289,16 @@ test('a failed message is tried again a minute later, and given up after an hour
   await elapse(pool, 61);
   await run();
   expect(received).toHaveLength(2);
-  await elapse(pool, HOUR);
+  // Failing all the while: the hour counts from the first failure and not from the last.
+  for (let minutes = 0; minutes < 60; minutes += 20) {
+    await elapse(pool, 20 * MINUTE);
+    await run();
+  }
+  const tried = received.length;
+  await elapse(pool, 20 * MINUTE);
   status = 200;
   await run();
-  expect(received).toHaveLength(2);
+  expect(received).toHaveLength(tried);
 });
 
 test('one that ended over 3 hours ago is not news, so an update sends nothing about the past', async () => {

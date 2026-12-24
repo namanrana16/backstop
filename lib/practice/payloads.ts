@@ -234,7 +234,8 @@ function push(commitCount: number, detailed: boolean): Sample {
 
 export function buildSample(kind: SampleKind, options: Options = {}): Sample {
   const customer = options.customer ?? pick(CUSTOMERS);
-  const orderNumber = options.orderNumber ?? randomInt(1000, 10_000);
+  // Six digits, so that a hundred at once are a hundred orders.
+  const orderNumber = options.orderNumber ?? randomInt(100_000, 1_000_000);
   switch (kind) {
     case 'payment':
       return payment(customer, orderNumber);

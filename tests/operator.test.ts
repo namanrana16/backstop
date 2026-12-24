@@ -191,6 +191,16 @@ describe('remove-app', () => {
     expect(text).toMatch(/^\d events? reached Analytics app late\.$/);
   });
 
+  test('one that was on hold, or had asked us to wait, leaves nothing for the worker to look at', async () => {
+    const { store } = await busy();
+    await pool.query(`update apps set resume_after = now() + interval '1 hour' where id = $1`, [store.orders]);
+    expect((await appRow(pool, store.orders)).held_at).not.toBeNull();
+    await remove(store, '--yes');
+    expect(await appRow(pool, store.orders)).toMatchObject({ held_at: null, next_probe_at: null, resume_after: null });
+    await elapse(pool, 3600);
+    expect(await appsWithWork(pool)).toEqual([]);
+  });
+
   test('it gets no new events, and the other app gets all of them', async () => {
     const { store } = await busy();
     await remove(store, '--yes');
