@@ -1,6 +1,6 @@
 # Final implementation plan
 
-The one plan to follow. It takes GPT Astra's rewrite ([PLAN.astra.md](PLAN.astra.md)) over Claude's first version ([PLAN.claude.md](PLAN.claude.md)), with corrections from testing both. Why each change was taken or not: [review 05](design/reviews/05-astra-plan.md). How the product behaves: [the spec](design/backstop.md). Every item in the brief: [REQUIREMENTS.md](REQUIREMENTS.md).
+The one plan to follow. It takes GPT Astra's rewrite ([PLAN.astra.md](PLAN.astra.md)) over Claude's first version ([PLAN.claude.md](PLAN.claude.md)), with corrections from testing both. Why each change was taken or not: [review 05](design/reviews/05-astra-plan.md). How the product behaves: [the spec](design/backstop.md). Every item in the brief: REQUIREMENTS.md.
 
 | | |
 |---|---|
@@ -47,7 +47,7 @@ Each ends deployed, tested on the live address and committed. Hours assume AI wr
 | 6 | **Events.** List, search, event page, send again, send all again. Tests 10, 12 | 4, 5.5 | 1.25 | 100 events turned down with 422, then recovered: one, then the rest |
 | 7 | **Riya's own apps.** `npm run operator` | 15 | 0.5 | A real address outside the site receives a signed event |
 | 8 | **Finish.** Phone, keyboard, loading, 500 events, visual pass | 4, 8 | 1.25 | Someone who has never seen it recovers events on your phone with no help |
-| 9 | **Hand in.** Documents, sessions, Paxel, video | SUBMIT.md | 1.5 | Every link opens in a private window |
+| 9 | **Hand in.** Documents, sessions, Paxel, video | Private checklist | 1.5 | Every link opens in a private window |
 | | Tonight's setup | | 0.5 | `npm run doctor` says "Ready to build" |
 | | **Total** | | **13** | |
 
@@ -137,7 +137,7 @@ After slices 5 and 8, run `goldfish-user` against the live address with the goal
 | When | What | Hours |
 |---|---|---|
 | Thu 24 | Done at night: accounts, deploy, most of section 5 live. Left: `node scripts/load.mjs <address> --at-once` from your laptop, and a phone | 0.25 |
-| Fri 25 | Read the engine and its tests. Practise the live changes in [SUBMIT.md](SUBMIT.md), section 7. Change something you disagree with, and commit it | 2 |
+| Fri 25 | Read the engine and its tests. Practise the live changes in the private checklist. Change something you disagree with, and commit it | 2 |
 | Sat 26 | A person who hasn't seen it tries it on a laptop and a phone. Fix what stops them. Try Hookdeck and Svix for 20 minutes each | 1.5 |
 | Sun 27 | PRODUCT.md, ARCHITECTURE.md, PROMPTS.md in your own words. Astra reviews the code | 2 |
 | Mon 28 | Paxel, video, submit | 1.5 |

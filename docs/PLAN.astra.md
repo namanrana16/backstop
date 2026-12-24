@@ -4,7 +4,7 @@
 
 **Status** Design reviewed on December 23. The application, deployment and live performance checks are still to come.
 
-[Assignment checklist](REQUIREMENTS.md) · [Original Claude plan](PLAN.claude.md) · [Draft 3 design](design/backstop.md) · [Research](research/findings.md) · [Submission checklist](SUBMIT.md)
+[Original Claude plan](PLAN.claude.md) · [Draft 3 design](design/backstop.md) · [Research](research/findings.md)
 
 ## 1. What Riya should be able to do
 
@@ -259,4 +259,4 @@ Use the [reviewer instructions](agents/goldfish-design.md), [code review checkli
 - [ ] Record a video under five minutes showing a payment, failure, unaffected Analytics, automatic recovery, a rejected event, manual recovery, the customer list and one design decision.
 - [ ] Check the live URL, repository and video in a private browser window. Verify storage, worker heartbeat and credit throughout the 14-day review period.
 
-Use the [submission checklist](SUBMIT.md) for remaining logistics. Replace the old accelerated-clock demonstration with the real outage and 422 recovery sequence above.
+Use the submission checklist for remaining logistics. Replace the old accelerated-clock demonstration with the real outage and 422 recovery sequence above.

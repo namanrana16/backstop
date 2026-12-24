@@ -17,3 +17,15 @@ Thumbs.db
 
 .vercel/
 .claude/settings.local.json
+
+# Private preparation: kept on disk, not published.
+# The assignment asks for README.md, PRODUCT.md, ARCHITECTURE.md and all of ai/. Never ignore those.
+/docs/SUBMIT.md
+/docs/REQUIREMENTS.md
+/private/
+
+# The demo video is handed in as a link. It is too big for git.
+*.mp4
+*.mov
+*.mkv
+*.webm

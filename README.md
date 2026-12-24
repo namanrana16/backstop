@@ -92,6 +92,6 @@ npm run operator -- backfill <workspace> <app>                    # events that 
 - [PRODUCT.md](PRODUCT.md): the problem, the choices, what was left out
 - [ARCHITECTURE.md](ARCHITECTURE.md): how an event travels and what happens when things fail
 - [Design specification](docs/design/backstop.md), its [reviews](docs/design/reviews/) and the [simulation](docs/design/simulation/) behind the delivery rules
-- [Final plan](docs/PLAN.md) and [submission checklist](docs/SUBMIT.md)
+- [Final plan](docs/PLAN.md)
 - Research: [short version](docs/research/findings.md), [full report](docs/research/full-report.md)
 - [How AI was used](ai/PROMPTS.md)

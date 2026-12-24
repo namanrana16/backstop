@@ -10,7 +10,7 @@ Status: built on 23 December 2026. The following corrections from [functional QA
 - Keep the longest active rate-limit deadline even for manual retries. A paused worker means queued, with no immediate retry actions. Retry transient page errors automatically, never more than about 10 seconds apart.
 - Unrouted events stay visible until an operator explicitly backfills them. The operator can change a URL or rotate a source secret without losing the existing identity. Reserve practice capacity atomically on insertion and return it on reset or deletion.
 - Match historical columns by app ID, show payloads laid out in lines with every number exactly as sent, and allow paging back through every attempt. The last chosen Practice mode wins even during rapid keyboard changes.
-Requirement IDs (P1, T2, ...) refer to [REQUIREMENTS.md](../REQUIREMENTS.md). The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
+Requirement IDs (P1, T2, ...) number the points of the assignment. That list isn't published. The schedule is in [PLAN.md](../PLAN.md). Why this draft differs from draft 3 is in [review 05](reviews/05-astra-plan.md).
 
 Part 1 says what we are building and how it must behave. Part 2 says how.
 Where this document and the code disagree, one of them is a bug.

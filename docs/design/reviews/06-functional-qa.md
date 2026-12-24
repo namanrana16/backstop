@@ -2,7 +2,7 @@
 
 **December 23, 2026 · Verdict: fix before submission.** The core delivery design worked in local testing. The most important remaining problems are false recovery notices, unsafe repeated resends, and a dashboard that can silently stop refreshing. Keep the PostgreSQL queue and independent app workers.
 
-[Requirements](../../REQUIREMENTS.md) · [Current spec](../backstop.md) · [Current plan](../../PLAN.md) · [Screenshots](06-evidence/)
+[Current spec](../backstop.md) · [Current plan](../../PLAN.md) · [Screenshots](06-evidence/)
 
 ## How this was checked
 
