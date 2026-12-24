@@ -1,6 +1,6 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type pg from 'pg';
+import pg from 'pg';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { openPool, transaction } from '@/lib/db';
 import { openAppAlert } from '@/lib/engine/alerts';
@@ -10,7 +10,7 @@ import { Worker } from '@/worker/worker';
 import {
   attemptsOf, count, cuttable, deliveriesOf, deliveryOf, drain, json, secondsAhead, sendEvent, sendEvents, withTrigger,
 } from './engine-helpers';
-import { createStore, useDatabase } from './helpers';
+import { createStore, elapse, useDatabase } from './helpers';
 import { testDatabaseUrl } from './test-database';
 
 // The real worker, its real loop and real requests to servers on this computer. Nothing is faked.
@@ -191,6 +191,99 @@ describe('keeping its own promises', () => {
       // Sharing one limit, two apps would need 6 seconds for this.
       expect(times[30]! - times[0]!).toBeLessThan(5_000);
     }
+  });
+
+  describe('when the database was out of reach', () => {
+    const gaps = async () => (await pool.query('select extract(epoch from to_at - from_at)::float as seconds from gaps')).rows.map(({ seconds }) => seconds);
+    /** A worker whose database stops answering when told to, as `pg` reports it. */
+    const breakable = (error: () => Error) => {
+      const state = { broken: false };
+      const query = (...args: unknown[]) => (state.broken ? Promise.reject(error()) : (pool.query as (...args: unknown[]) => unknown)(...args));
+      const worker = new Worker(Object.assign(Object.create(pool), { query }) as pg.Pool, NO_SITE);
+      const tick = async () => { await worker.tick().catch((problem) => worker.note(problem)); };
+      return { state, tick };
+    };
+    const gone = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    /** So much time passes, for the worker and for the database. */
+    const later = async (seconds: number) => {
+      vi.spyOn(performance, 'now').mockReturnValue(performance.now() + seconds * 1000);
+      await elapse(pool, seconds);
+    };
+    afterEach(() => void vi.restoreAllMocks());
+
+    test('it notes from when to when, once', async () => {
+      const { state, tick } = breakable(gone);
+      await tick();
+      state.broken = true;
+      await later(600);
+      await tick();
+      await later(600);
+      state.broken = false;
+      await tick();
+      await tick();
+      const [seconds, ...more] = await gaps();
+      expect(more).toEqual([]);
+      expect(seconds).toBeGreaterThan(1199);
+      expect(seconds).toBeLessThan(1203);
+    });
+
+    test('the loop itself notices, and writes it down when it can', async () => {
+      const state = { broken: false };
+      const query = (...args: unknown[]) => (state.broken ? Promise.reject(gone()) : (pool.query as (...args: unknown[]) => unknown)(...args));
+      const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+      start(Object.assign(Object.create(pool), { query }) as pg.Pool);
+      await eventually('it runs', 3_000, async () => (await count(pool, 'worker_status')) === 1);
+      state.broken = true;
+      await eventually('a round failed', 3_000, () => failed.mock.calls.length > 0);
+      await later(600);
+      state.broken = false;
+      await eventually('the gap is noted', 6_000, async () => (await gaps()).length === 1);
+      expect((await gaps())[0]).toBeGreaterThan(599);
+    });
+
+    test.each([
+      ['for less than a minute', gone, 50],
+      ['not at all: one query was wrong', () => Object.assign(new pg.DatabaseError('no such column', 1, 'error'), { code: '42703' }), 600],
+    ])('%s, nothing is noted', async (_, error, seconds) => {
+      const { state, tick } = breakable(error);
+      await tick();
+      state.broken = true;
+      await tick();
+      await later(seconds);
+      state.broken = false;
+      await tick();
+      expect(await gaps()).toEqual([]);
+    });
+
+    test('a worker that was off notes nothing, and one that started in the middle only what it saw', async () => {
+      await breakable(gone).tick();
+      await later(3600);
+      await breakable(gone).tick();
+      expect(await gaps()).toEqual([]);
+
+      await later(3600);
+      const { state, tick } = breakable(gone);
+      state.broken = true;
+      await tick();
+      await later(300);
+      state.broken = false;
+      await tick();
+      const [seconds] = await gaps();
+      expect(seconds).toBeGreaterThan(299);
+      expect(seconds).toBeLessThan(303);
+    });
+
+    test('nothing is noted while another worker could still reach it', async () => {
+      const [cut, fine] = [breakable(gone), breakable(gone)];
+      await cut.tick();
+      cut.state.broken = true;
+      await cut.tick();
+      await later(600);
+      await fine.tick();
+      cut.state.broken = false;
+      await cut.tick();
+      expect(await gaps()).toEqual([]);
+    });
   });
 
   test("a message address that hangs doesn't hold up another workspace's message, nor the next one after it", async () => {

@@ -7,7 +7,7 @@ import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
 import { Question, useQuestion } from '@/components/Question';
 import { useStore } from '@/components/Shell';
-import { alertMessage, alsoHeld, count, describe, heldDetail, heldText, workerPaused, type Sentence } from '@/lib/sentence';
+import { alertMessage, alsoHeld, count, describe, gapText, heldDetail, heldText, workerPaused, type Sentence } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
 
@@ -29,6 +29,12 @@ export default function NowPage() {
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
       {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
+      {now.gaps.length > 0 && (
+        <section>
+          <h2>Something may be missing</h2>
+          <p className={styles.gap}>{gapText(now, clock)}</p>
+        </section>
+      )}
       <AlsoHeld apps={alsoHeld(now, sentence)} at={now.at} />
       <AppCopies apps={now.apps} at={now.at} handled={leadAsks} paused={sentence.tone === 'paused'} />
       {now.events > 0 && <FollowUpList followUp={now.followUp} apps={now.apps} />}

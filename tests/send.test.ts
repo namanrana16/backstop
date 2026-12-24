@@ -23,7 +23,7 @@ async function listen(answer: (response: ServerResponse, body: string, headers: 
 
 const claimed = (changes: Partial<Claimed>): Claimed => ({
   deliveryId: randomUUID(), eventId: randomUUID(), attemptId: randomUUID(), leaseToken: randomUUID(), appId: randomUUID(), generation: 0, number: 3, kind: 'retry',
-  url: null, signingSecret: newSecret(), sourceKind: 'stripe', type: 'payment_intent.succeeded', contentType: 'application/json',
+  url: null, signingSecret: newSecret(), sourceKind: 'stripe', type: 'payment_intent.succeeded', headers: { 'content-type': 'application/json' },
   body: Buffer.from('{"name":"Zoë"}'), ...changes,
 });
 

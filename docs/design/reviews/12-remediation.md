@@ -86,10 +86,34 @@ From the reviewer:
 | A page left open during the update has to be reloaded before "I've handled these" works | **Not changed.** It says "Refresh", and nothing wrong happens |
 | Nothing on the page says that a message about a hold couldn't be sent | **Not changed.** The page shows everything that was in it. The spec says so |
 
+## Slice 6: A8, A9, A15, A17, D6
+
+**A8 differs a little from what was asked.** It doesn't tell anyone to resend Shopify's events by hand, but says that Shopify gives up after about 4 hours. The note is about what the worker saw. The site may have fared better.
+
+**A9 is narrower than "pass on the event headers".** Four headers, and each only from the sender it belongs to. A Custom address needs no signature, so it could otherwise pose as Shopify, under our signature.
+
+**A15 keeps the app's row** and marks it as removed. Deleting it would have deleted its tries too, and events left with no app at all would have looked as if they arrived before there was one, for `backfill` to send again.
+
+**D6: the checks were run, but are not in the repo.** Neither Playwright nor another browser driver is among the dependencies, and adding one needs a decision. It would take `@playwright/test` as a dev dependency, `npx playwright install chromium` (about 150 MB), and a job that starts the site and a worker. Run by hand with Chromium: the header at 320 to 1280 px and with text at 200%, the offline line, dates typed in both orders, and 28 steps through the questions, the focus and the new buttons.
+
+| Finding | Outcome |
+|---|---|
+| After an app was removed, Now said "Everything has arrived" and "all accepted" about events it never got | Accepted. The worst one: the page exists to not say that |
+| Such an event read "Handled by you". Nobody handled it | Accepted. "Never accepted" |
+| "Shopify tries again by itself", however long the outage | Accepted. For about 4 hours |
+| The tests for the gap note passed with the note switched off in the worker's loop | Accepted. One now goes through the loop |
+| A try that a dead worker had left open stayed open, and a late yes from a removed app was dropped | Accepted. Both |
+| Connect hiding a removed app, and a store opened in the middle of a gap, had no test | Accepted |
+| The spec contradicted itself about headers, and about the follow-up list | Accepted. Late customers of a removed app stay on the list: it happened to them |
+| The old version doesn't know that an app can be removed | **Not changed.** The README says to use `remove-app` once both parts are updated |
+| Now shows only the latest three gaps | **Not changed.** |
+
+Twelve faults put into the finished code: twelve caught. The version that was live before slices 5 and 6 passes all its 634 tests on a database with both new migrations.
+
 ## Where each finding of review 11 stands
 
 | State | Findings |
 |---|---|
-| Fixed | A1, A2, A3, A6, A7, A10, A11, A12, A13, A14, A16, B1 to B10, C1 to C8, D1 to D5 |
+| Fixed | A1, A2, A3, A6 to A17, B1 to B10, C1 to C8, D1 to D5 |
 | Left out on purpose, for PRODUCT.md to defend | A4 (send accepted events again together), A5 (old events for a new app) |
-| Waiting for slice 6 | A8, A9, A15, A17, D6 |
+| Checked by hand, not automated | D6 |

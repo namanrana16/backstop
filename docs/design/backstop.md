@@ -105,9 +105,15 @@ Show the first line that is true:
 | Held in the last 7 days, now clear | Orders app is back. Deliveries were on hold from 02:14 to 02:34. 37 events were accepted late. (Under 2 minutes: "for 22 seconds". Not if its last answer was a no) |
 | Something arrived late in the last 7 days, with no hold | Everything has arrived. 1 event reached Orders app late. |
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
-| Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If she dismissed some: 214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted. |
+| Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If some were dismissed, by her or with a removed app: 214 events in the last 24 hours. 3 were marked as handled, and the rest were accepted. |
 
 The advice for a refusing app follows the status. 401 and 403: check its signing secret. 402: its host has switched it off, so check the plan and the bill there. 404, 405, 410 and 421: check its address, or whether it is running. 3xx: it has moved; use its new address.
+
+**When Backstop itself was the problem.** While our own database can't be reached, senders hear 503 and nothing can be written down, not even that. So the worker notes it once the database answers again, and Now says for 3 days: "Something may be missing. Backstop couldn't reach its own database from 09:00 to 09:20, so senders may have been refused. Stripe tries again by itself for days, and Shopify for about 4 hours. GitHub doesn't: resend from its list of recent deliveries." 3 days, because GitHub lets nobody resend anything older. The part about GitHub shows only in a real workspace that has it.
+
+- It is the worker's view. The site may have fared better or worse, so it says "may".
+- Only from a minute on, by the database's clock, and as long as the worker could tell. If the worker was restarted in the middle, the note starts there. If the worker itself was off, there is no note.
+- It opens no alert and sends no message.
 
 A held app that the sentence isn't about gets a line of its own below, under "Also on hold". Not under "Also needs you": it doesn't.
 
@@ -227,6 +233,10 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 **Why she can dismiss.** If she fixes an order by hand, its event would otherwise keep the headline red for ever. "Never give up on an event" binds us, not her. So both buttons ask first. Dismissing keeps every try on record, takes the event out of the headline, the counts, the alerts and the follow-up list, and "Send again" undoes it. It is refused while the event is being sent, because the app may be about to say yes. If a late yes arrives anyway, the event becomes accepted, since the app has it. An extra copy of something already accepted goes back to accepted. When nothing is left waiting for a refusing app, that alert closes too, with no message: she did it herself. A hold with nothing left behind it ends without a record, because the app never came back.
 
 The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
+
+**An app that is gone for good is removed by the operator**, with `remove-app`. Without `--yes` it only says how many events wait for it. Under the lane's lock, everything that waits or needs her becomes `dismissed`, its alerts close without a message, and the app is marked as removed. It gets no new events, and is no longer among the apps on Now or in Connect. Nothing is deleted: each event's page keeps every try, without buttons, and says "Never accepted" where that is so. Customers whose events it took late stay on the follow-up list for their 7 days: that happened to them. An answer that still comes in counts. If something is being sent to it at that moment, nothing happens and the command says to try again. Not undone by a command: add the app again, as a new one.
+
+**`backfill` puts events in line in the order they arrived**, so the first order of the day is also the first the app hears of.
 
 **What "Send these again" covers.** Deliveries in state `needs_you` that the app never accepted. An app gets there by answering 4xx, except 408, 423, 425, 429 and 499, which mean later, and 401, 402, 403, 404, 405, 410 and 421, which mean it is set up wrong. A 409 gets there too, but after a try that got no answer only once it has been tried 3 more times. Everything else is left alone: `accepted`, `dismissed`, `waiting`, `sending`, and an extra copy that failed after an earlier yes.
 
@@ -422,19 +432,20 @@ migrations/*.sql          numbered, applied by npm run migrate
 
 ## 11. Data model
 
-Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database clock. Deleting a workspace deletes everything under it.
+Ten tables. Ids are `uuid`. Times are `timestamptz`, always set by the database clock. Deleting a workspace deletes everything under it.
 
 | Table | Columns |
 |---|---|
 | `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, burst_at, last_seen_at, created_at |
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
-| `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
+| `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after, removed_at |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
 | `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`, `dismissed`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, dismissed_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Index (app_id, state, accepted_at) |
 | `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
 | `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at (the latest one), close_sent_at, told_count, next_send_at, send_error, first_failed_at. Partial unique index: one open per app and kind, and per source and kind |
 | `inbox_messages` | id, workspace_id, text, received_at. The practice inbox |
 | `worker_status` | one row: seen_at, practice_bytes |
+| `gaps` | id, from_at, to_at. When the worker couldn't reach the database |
 
 `tries` counts failures since the last hold ended or the event was sent again, and only sets the next wait. `delayed` never goes back to false, so a late event can be recognised the next morning. `queued_at` is when the event arrived or was last sent again. Every "how long has it waited" rule (the 60 s, the 30 minutes, the waits in 5.2) counts from it, so sending an old event again doesn't raise an alarm at once.
 
@@ -445,7 +456,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 3. Check the signature over the raw bytes, comparing in constant time. Bad: count it in `bad_signatures`, answer 401. Nothing is stored, so a forged request can't block the real event.
 4. Work out the event's id: Stripe `id` in the body, Shopify `X-Shopify-Webhook-Id`, GitHub `X-GitHub-Delivery`, Custom `Idempotency-Key`. **With none, use a random key.** Never a hash of the body: two identical bodies can be two real events.
 5. Read type, customer and order inside a try/catch. Remove NUL characters and broken surrogates from every value taken from outside, or Postgres refuses the row and the event is lost on every retry. Failing to understand an event must never stop it being saved.
-6. Save in one call to the database function `save_event`, so that its locks never wait for the network (100 events at once, 40 ms away: 24 refused before, none after). It locks the workspace, then does this: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
+6. Save in one call to the database function `save_event`, so that its locks never wait for the network (100 events at once, 40 ms away: 24 refused before, none after). It locks the workspace, then does this: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps that wasn't removed (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
 7. After it commits answer 200 with `{ id, repeat }`. The function gives up on its own work if it took over 3 s, so a timeout means nothing was saved. Any database error: 503.
 
 A compressed body (`Content-Encoding`) is refused with 415, whoever sends it. Stripe, Shopify and GitHub never compress. We pass on the bytes as they came and not that header, so an app would get something it can't read.
@@ -557,7 +568,7 @@ Every result first compares with the app's `last_result` (two refusals in a row 
 
 If the lease has passed to someone else, an acceptance still marks the delivery accepted, because the app has it, and the newer request's result is then ignored. Any other late result only completes its own attempt row.
 
-**If the worker dies mid-delivery**, the lease runs out within 30 s and the delivery is claimed again. The timeline says "We stopped before hearing back. Sent again." The app may have acted on the first copy, so it can receive an event twice. On a normal shutdown the worker stops claiming and gives running requests 10 s.
+**If the worker dies mid-delivery**, the lease runs out within 30 s and the delivery is claimed again. The timeline says "We stopped before hearing back", and below it is the next try. The app may have acted on the first copy, so it can receive an event twice. On a normal shutdown the worker stops claiming and gives running requests 10 s.
 
 The 10 s limit is one abort signal covering DNS, connecting, headers and the first 2 KB of the body. The rest of the body is discarded.
 
@@ -576,11 +587,11 @@ The Standard Webhooks signature covers the id, the time and the body, and nothin
 
 We sign afresh because Stripe's library rejects signatures over 5 minutes old, so passing on the original would make every late delivery fail.
 
-Of the sender's own headers only `Content-Type` is passed on, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. A handler written for the sender needs two changes: check our signature, and read the type from the body or `backstop-type`. The Connect panel lists every header above, and a test keeps that list the same as what is sent.
-
 The practice app checks signatures the way a real one should, because people will copy it: a constant-time comparison of equal lengths, over the raw bytes, nothing older or newer than 5 minutes, and nothing at all while its secret is missing or too short.
 
 Delivery is at least once and unordered. An app should record `webhook-id` in a unique column in the same transaction as its own work.
+
+**Four of the sender's event headers are passed on**, so that a handler written for the sender still finds them: `X-Shopify-Topic`, `X-Shopify-Shop-Domain` and `X-Shopify-API-Version` from a Shopify source, `X-GitHub-Event` from a GitHub source. Nothing else is, and never a signature, a cookie or anything about who is asking. A Custom source passes on none: anyone who has its address could otherwise send an app something that looks like Shopify's, under our signature. They are **not covered by the signature** either, ours or the sender's, so what is said above about `backstop-type` holds for them too. A handler written for the sender then needs one change: check our signature instead of the sender's. The Connect panel lists every header we send, and a test keeps that list complete.
 
 App and message addresses are set only by the operator and must be `https`. Practice apps are recognised by `practice_mode` and their address is built from `PUBLIC_URL`.
 
@@ -632,6 +643,9 @@ npm run operator -- source <workspace> shopify "Shop" --secret ...
 npm run operator -- app <workspace> "Orders" https://... --customers-notice
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
 npm run operator -- new-link <workspace>
+npm run operator -- backfill <workspace> <app>
+npm run operator -- remove-app <workspace> <app>            # says what would happen
+npm run operator -- remove-app <workspace> <app> --yes
 ```
 
 Each prints the address or secret it made. A new app gets events from then on, not old ones. Burst and outage run inside one Vercel function lasting up to 25 s.
@@ -679,6 +693,10 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 37. "I've handled these" takes what she saw and leaves what was turned down after that.
 38. A second burst within 30 seconds is refused, also when both are pressed at once. A body over 4 MB is refused by its `Content-Length` before it is read, and at 4 MB if that header is missing or lies.
 39. A name written from right to left can't move the order number. The first customer in a practice store is Kavya Shah.
+40. After the database was out of reach for over a minute, Now says from when to when, for 3 days. Not for a shorter time, an ordinary error in one query, a time when the worker was off, or a store opened later.
+41. An app gets the sender's event headers only from a source of that sender, and never a signature.
+42. A removed app gets nothing more and is in no list of apps, nothing it never took is called arrived or accepted, also when an event arrives at the same moment. What waited is handled, its alerts end without a message, other apps notice nothing, and its history stays. Nothing happens without `--yes`, or while something is being sent to it.
+43. `backfill` sends the oldest event first.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

@@ -19,7 +19,7 @@ export interface Store {
 export function useDatabase(): pg.Pool {
   const pool = openPool(url, 10);
   beforeEach(async () => {
-    await pool.query('truncate workspaces, worker_status cascade');
+    await pool.query('truncate workspaces, worker_status, gaps cascade');
   });
   afterAll(() => pool.end());
   return pool;

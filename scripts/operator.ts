@@ -4,8 +4,10 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import type pg from 'pg';
+import { isId } from '../lib/api';
 import { openPool } from '../lib/db';
-import { backfill } from '../lib/engine/lane';
+import { backfill, removeApp } from '../lib/engine/lane';
+import { count } from '../lib/sentence';
 import type { SourceKind } from '../lib/types';
 import { newSecret, newToken } from '../lib/workspaces';
 
@@ -19,6 +21,7 @@ npm run operator -- app-url <workspace> <app-id> https://...
 npm run operator -- source-secret <workspace> <source-id> --secret <new-secret>
 npm run operator -- backfill <workspace> <app-id>
 npm run operator -- new-link <workspace>
+npm run operator -- remove-app <workspace> <app-id> [--yes]
 
 <workspace> is the last part of its address, after /w/.`;
 
@@ -69,7 +72,7 @@ async function addSource(db: pg.Pool, workspaceId: string, kind: string, name: s
   const token = newToken();
   const { rows } = await db.query<{ id: string; ready: boolean }>(
     `insert into sources (workspace_id, kind, name, token, secret) values ($1, $2, $3, $4, $5)
-     returning id, exists(select from apps where workspace_id = $1) as ready`,
+     returning id, exists(select from apps where workspace_id = $1 and removed_at is null) as ready`,
     [workspaceId, kind, name || kind, token, kind === 'custom' ? null : secret],
   );
   const source = rows[0]!;
@@ -97,7 +100,7 @@ async function setAlerts(db: pg.Pool, workspaceId: string, address: string | und
 
 async function list(db: pg.Pool, workspaceId: string) {
   const { rows } = await db.query<{ item: string; id: string; name: string }>(
-    `select 'App' as item, id, name from apps where workspace_id = $1
+    `select 'App' as item, id, name from apps where workspace_id = $1 and removed_at is null
      union all select 'Source', id, name from sources where workspace_id = $1
      order by item, name, id`,
     [workspaceId],
@@ -107,11 +110,23 @@ async function list(db: pg.Pool, workspaceId: string) {
 
 async function changeAddress(db: pg.Pool, workspaceId: string, appId: string, address?: string) {
   const { rowCount } = await db.query(
-    'update apps set url = $3 where workspace_id = $1 and id = $2',
+    'update apps set url = $3 where workspace_id = $1 and id = $2 and removed_at is null',
     [workspaceId, appId, httpsAddress(address)],
   );
   if (!rowCount) throw new Mistake('No such app in this workspace.');
   return 'New requests will use this address. The signing secret and pending deliveries stay with the app.';
+}
+
+async function remove(db: pg.Pool, workspaceId: string, appId: string, confirmed: boolean) {
+  const found = isId(appId) ? await removeApp(db, workspaceId, appId, confirmed) : null;
+  if (!found) throw new Mistake('No such app in this workspace.');
+  const { name, waiting, needsYou, sending, removed } = found;
+  const left = `${count(waiting, 'event')} ${waiting === 1 ? 'waits' : 'wait'} for it, and ${needsYou} it turned down ${needsYou === 1 ? 'needs' : 'need'} someone`;
+  if (removed) {
+    return `${name} is removed. ${count(waiting + needsYou, 'event')} left for it ${waiting + needsYou === 1 ? 'is' : 'are'} marked as handled.\nWhat it was sent stays on each event's page. New events don't go to it.`;
+  }
+  if (confirmed) throw new Mistake(`${count(sending, 'event')} ${sending === 1 ? 'is' : 'are'} being sent to ${name} right now. Nothing was changed. Try again in a minute.`);
+  return `Remove ${name}? ${left}.\nAll of that would be marked as handled and never sent. New events wouldn't go to it, and no command undoes this.\nTo do it, run the same command again with --yes`;
 }
 
 async function rotateSecret(db: pg.Pool, workspaceId: string, sourceId: string, secret?: string) {
@@ -128,7 +143,7 @@ export async function operator(db: pg.Pool, args: string[]): Promise<string> {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: { secret: { type: 'string' }, 'customers-notice': { type: 'boolean', default: false } },
+    options: { secret: { type: 'string' }, 'customers-notice': { type: 'boolean', default: false }, yes: { type: 'boolean', default: false } },
   });
   const [command, first, second, third] = positionals;
   if (command === 'workspace') return addWorkspace(db, first);
@@ -142,11 +157,13 @@ export async function operator(db: pg.Pool, args: string[]): Promise<string> {
     case 'new-link': return newLink(db, workspaceId, first);
     case 'app-url':
     case 'source-secret':
+    case 'remove-app':
     case 'backfill': {
       if (!second) throw new Mistake('Give the ID shown by the list command.');
       if (command === 'app-url') return changeAddress(db, workspaceId, second, third);
+      if (command === 'remove-app') return remove(db, workspaceId, second, values.yes);
       if (command === 'source-secret') return rotateSecret(db, workspaceId, second, values.secret);
-      const { rowCount } = await db.query('select id from apps where workspace_id = $1 and id = $2', [workspaceId, second]);
+      const { rowCount } = await db.query('select id from apps where workspace_id = $1 and id = $2 and removed_at is null', [workspaceId, second]);
       if (!rowCount) throw new Mistake('No such app in this workspace.');
       const queued = await backfill(db, workspaceId, second);
       return `Queued ${queued} previously unrouted ${queued === 1 ? 'event' : 'events'} for this app.`;

@@ -46,7 +46,7 @@ describe('one event', () => {
     expect(await openAlerts('turned_down')).toEqual([]);
     expect(after.followUp).toMatchObject({ outstanding: 0, late: 0, unnamed: 0, people: [] });
     expect(asText(after.followUp.people)).toBe('');
-    expect(await headline(store)).toMatchObject({ tone: 'calm', detail: '1 event in the last 24 hours. You handled it yourself.' });
+    expect(await headline(store)).toMatchObject({ tone: 'calm', detail: '1 event in the last 24 hours. It was marked as handled.' });
     expect(await attemptsOf(pool, delivery.id)).toMatchObject([{ status: 422, result: 'turned_down' }]);
   });
 

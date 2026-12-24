@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { Answer, Claimed } from './lane';
+import type { SourceKind } from '../types';
 import { TIMEOUT_MS } from './policy';
 
 const RESPONSE_BYTES_KEPT = 2048;
@@ -28,11 +29,24 @@ export async function send(claimed: Claimed, publicUrl: string): Promise<Answer>
   }
 }
 
+/**
+ * The sender's own headers that say what happened, for a handler that was written for that sender. Each only from the
+ * sender it belongs to: a Custom address needs no signature, and could otherwise pose as Shopify under ours.
+ */
+const PASSED_ON: Record<SourceKind, string[]> = {
+  stripe: [],
+  shopify: ['x-shopify-topic', 'x-shopify-shop-domain', 'x-shopify-api-version'],
+  github: ['x-github-event'],
+  custom: [],
+};
+
 /** Signed afresh for every try, in the Standard Webhooks format. */
 export function requestHeaders(claimed: Claimed, now: Date): Record<string, string> {
   const timestamp = Math.floor(now.getTime() / 1000);
+  const passedOn = PASSED_ON[claimed.sourceKind].filter((name) => claimed.headers[name]).map((name) => [name, plain(claimed.headers[name]!)]);
   return {
-    'content-type': plain(claimed.contentType),
+    ...Object.fromEntries(passedOn),
+    'content-type': plain(claimed.headers['content-type'] ?? 'application/json'),
     'user-agent': 'Backstop/1',
     'webhook-id': claimed.eventId,
     'webhook-timestamp': String(timestamp),

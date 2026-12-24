@@ -78,10 +78,16 @@ export interface NowView {
   followUp: FollowUp;
   events: number;
   eventsToday: number;
-  /** Of those, the ones she handled herself for some app. */
+  /** Of those, the ones that some app never accepted: she handled them herself, or that app was removed. */
   dismissedToday: number;
+  /** Whether there is any such event, however old. Then it can't be said that everything arrived. */
+  dismissed: boolean;
   /** Events that arrived before there was any app to send them to. */
   unsent: number;
+  /** The latest times when our own database was out of reach. Senders may have been refused then. */
+  gaps: { from: string; to: string }[];
+  /** Whether some of what was refused has to be sent again by hand: GitHub doesn't do it by itself. */
+  resendGitHub: boolean;
   inbox: { id: string; text: string; receivedAt: string }[];
 }
 
@@ -99,7 +105,7 @@ export interface EventRow {
   customerName: string | null;
   customerEmail: string | null;
   orderRef: string | null;
-  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; late: boolean; acceptedAt: string | null }[];
+  deliveries: { appId: string; app: string; colour: string; state: DeliveryState; status: number | null; late: boolean; acceptedAt: string | null; removed: boolean }[];
 }
 
 export interface AttemptView {
@@ -125,6 +131,8 @@ export interface DeliveryView {
   dismissedAt: string | null;
   lastTriedAt: string | null;
   held: boolean;
+  /** The app was removed since. What it was sent stays on record, and nothing more can be done for it. */
+  removed: boolean;
   /** The latest ones. `tries` counts them all. */
   attempts: AttemptView[];
   tries: number;

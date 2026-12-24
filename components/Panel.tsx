@@ -269,6 +269,10 @@ const HEADERS: [name: string, meaning: string][] = [
   ['backstop-source', 'Who sent it: stripe, shopify, github or custom'],
   ['backstop-attempt', 'Which try this is, from 1'],
   ['Content-Type', 'The same as the sender gave'],
+  ['X-Shopify-Topic', "The sender's own, for events from Shopify"],
+  ['X-Shopify-Shop-Domain', 'The same'],
+  ['X-Shopify-API-Version', 'The same'],
+  ['X-GitHub-Event', "The sender's own, for events from GitHub"],
   ['User-Agent', 'Backstop/1'],
 ];
 
@@ -276,8 +280,8 @@ export function SentHeaders() {
   return (
     <>
       <p className="small">
-        The body is exactly what the sender sent. Of the sender&apos;s own headers only Content-Type is passed on, so a handler written for{' '}
-        <code>Stripe-Signature</code>, <code>X-Shopify-Topic</code> or <code>X-GitHub-Event</code> needs to read these instead:
+        The body is exactly what the sender sent. The sender&apos;s signature isn&apos;t passed on, so a handler that checks{' '}
+        <code>Stripe-Signature</code> or the like has to check ours instead. These are all the headers:
       </p>
       <dl className={styles.headers}>
         {HEADERS.map(([name, meaning]) => (
@@ -288,9 +292,10 @@ export function SentHeaders() {
         ))}
       </dl>
       <p className="small">
-        The signature doesn&apos;t cover <code>backstop-type</code>, <code>backstop-source</code>, <code>backstop-attempt</code> or{' '}
-        <code>Content-Type</code>. If the body says what happened, as Stripe&apos;s <code>type</code> does, read it there. Shopify and GitHub
-        leave it out of the body, so for those use <code>backstop-type</code>, and only after checking the signature, its time and the id.
+        The signature doesn&apos;t cover <code>backstop-type</code>, <code>backstop-source</code>, <code>backstop-attempt</code>,{' '}
+        <code>Content-Type</code> or the sender&apos;s own. If the body says what happened, as Stripe&apos;s <code>type</code> does, read it there.
+        Shopify and GitHub leave it out of the body, so for those use <code>backstop-type</code> or the sender&apos;s own header, and only after
+        checking the signature, its time and the id.
       </p>
     </>
   );

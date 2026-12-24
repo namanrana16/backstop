@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/components/Button';
 import { clock, request, requestText, retryOptions, useAction, useLive } from '@/components/live';
-import { Mark, Stamp } from '@/components/Mark';
+import { Mark, NEVER_ACCEPTED, Stamp } from '@/components/Mark';
 import { Question } from '@/components/Question';
 import { useStore } from '@/components/Shell';
 import { count, nextTryText, statusText, workerPaused } from '@/lib/sentence';
@@ -114,16 +114,18 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
     await request(`${api}/apps/${delivery.appId}/try-now`, { method: 'POST' });
     await Promise.all([refresh(), refreshNow()]);
   }, () => head.current);
-  const canResend = delivery.state === 'accepted' || delivery.state === 'needs_you' || delivery.state === 'dismissed';
+  // A removed app can be sent nothing any more.
+  const canResend = !delivery.removed && (delivery.state === 'accepted' || delivery.state === 'needs_you' || delivery.state === 'dismissed');
   const canDismiss = delivery.state === 'needs_you' || delivery.state === 'waiting';
   return (
     <section className={styles.copy} data-colour={delivery.colour} aria-label={delivery.app}>
       <div className={styles.copyHead} ref={head} tabIndex={-1}>
         <h2>{delivery.app}</h2>
-        {delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state} />}
+        {delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state}>{delivery.removed ? NEVER_ACCEPTED : undefined}</Mark>}
       </div>
       {delivery.acceptedAt && <ExtraCopy state={delivery.state} />}
-      {delivery.state === 'dismissed' && delivery.dismissedAt && <p>You said you handled this at {clock(delivery.dismissedAt)}, so we stopped sending it.</p>}
+      {delivery.removed && <p>{delivery.app} was removed from this workspace. Nothing more is sent to it.</p>}
+      {!delivery.removed && delivery.state === 'dismissed' && delivery.dismissedAt && <p>You said you handled this at {clock(delivery.dismissedAt)}, so we stopped sending it.</p>}
       {delivery.state === 'waiting' && (
         <p>
           {paused ? 'Queued until the worker returns.' : delivery.held
@@ -231,7 +233,7 @@ function Timeline({ eventId, delivery }: { eventId: string; delivery: DeliveryVi
 
 function outcome({ result, status, error }: AttemptView): string {
   if (result === null) return 'Waiting for an answer';
-  if (result === 'unknown') return 'We stopped before hearing back. Sent again';
+  if (result === 'unknown') return 'We stopped before hearing back';
   if (status === null) return error ?? 'No answer';
   return statusText(status);
 }

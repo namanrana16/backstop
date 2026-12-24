@@ -50,3 +50,9 @@ export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) =>
 
 /** The driver gives this no code, only a message. */
 const isTimeout = (error: unknown): error is Error => error instanceof Error && error.message === 'Query read timeout';
+
+/** Postgres' own classes for a query that was wrong or lost a race. It answered, so it can be reached. */
+const ANSWERED = /^(0A|22|23|40|42|55|P0)/;
+
+/** Whether this error means that the database can't be used now, and not that one query was wrong. */
+export const isUnreachable = (error: Error & { code?: string }) => !(error instanceof pg.DatabaseError && ANSWERED.test(error.code ?? ''));

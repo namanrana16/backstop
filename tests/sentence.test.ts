@@ -1,5 +1,5 @@
 import { describe as group, expect, test } from 'vitest';
-import { alertMessage, alsoHeld, describe, duration, nextTryText } from '@/lib/sentence';
+import { alertMessage, alsoHeld, describe, duration, gapText, holdSummary, nextTryText } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 
 const at = '2026-12-24T03:00:00.000Z';
@@ -14,7 +14,7 @@ const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -29,8 +29,8 @@ group('the sentence', () => {
   });
 
   test('does not call dismissed events accepted', () => {
-    expect(say({ dismissedToday: 3 }).detail).toBe('214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted.');
-    expect(say({ events: 1, eventsToday: 1, dismissedToday: 1 }).detail).toBe('1 event in the last 24 hours. You handled it yourself.');
+    expect(say({ dismissedToday: 3 }).detail).toBe('214 events in the last 24 hours. 3 were marked as handled, and the rest were accepted.');
+    expect(say({ events: 1, eventsToday: 1, dismissedToday: 1 }).detail).toBe('1 event in the last 24 hours. It was marked as handled.');
     expect(say({ eventsToday: 0 }).detail).toBe('No events in the last 24 hours. Nothing is waiting or needs you.');
   });
 
@@ -125,7 +125,7 @@ group('the sentence', () => {
   });
 
   test('does not say everything arrived if she dismissed something', () => {
-    expect(say({ apps: [app({ acceptedLate: 1, dismissed: 1 })] }).text).toBe('1 event reached Orders app late.');
+    expect(say({ dismissed: true, apps: [app({ acceptedLate: 1, dismissed: 1 })] }).text).toBe('1 event reached Orders app late.');
   });
 
   test('one app being back does not hide what another took late', () => {
@@ -140,7 +140,7 @@ group('the sentence', () => {
   });
 
   test('does not call events accepted when there was no app to accept them', () => {
-    expect(say({ apps: [], events: 3 })).toMatchObject({ text: 'No app is connected yet.', detail: '3 events saved here, but there was nowhere to send them.' });
+    expect(say({ apps: [], events: 3, unsent: 3 })).toMatchObject({ text: 'No app is connected yet.', detail: '3 events saved here, but there was nowhere to send them.' });
     expect(say({ unsent: 3 }).text).toContain('3 events arrived before an app was connected.');
     expect(say({ unsent: 3, eventsToday: 0 }).tone).toBe('needs_you');
   });
@@ -170,4 +170,19 @@ test('an ending never hides what was turned down', () => {
   const ending = { kind: 'overdue' as const, closing: true, about: 'Orders app', last_status: null, count: 0 };
   expect(alertMessage(ending)).toBe('Nothing is overdue for Orders app any more.');
   expect(alertMessage({ ...ending, rejected: 1 })).toBe('Nothing is overdue for Orders app any more. But it turned down 1 event, which needs you.');
+});
+
+test('a time when our own database was out of reach says "may", and mentions GitHub only if there is something to resend', () => {
+  const gaps = [{ from: '2026-12-24T09:00:00.000Z', to: '2026-12-24T09:20:00.000Z' }];
+  expect(gapText({ gaps, resendGitHub: true }, clock)).toBe(
+    "Backstop couldn't reach its own database from 09:00 to 09:20, so senders may have been refused. Stripe tries again by itself for days, and Shopify for about 4 hours. GitHub doesn't: resend from its list of recent deliveries.");
+  expect(gapText({ gaps: [...gaps, ...gaps], resendGitHub: false }, clock)).toMatch(/from 09:00 to 09:20, and from 09:00 to 09:20, so .* about 4 hours\.$/);
+});
+
+test('the message after a hold, for one event and for thousands', () => {
+  const hold = { about: 'Orders app', holds: 1, seconds: 1200, events: 1, accepted: 1, rejected: 0, open: 0, customers: 1 };
+  expect(holdSummary(hold)).toBe('Orders app is back. It was on hold for 20 minutes. The event that waited is accepted now. 1 customer was affected and is on the follow-up list.');
+  expect(holdSummary({ ...hold, accepted: 0, rejected: 1, customers: 0 })).toContain('The event that waited was turned down and needs you.');
+  expect(holdSummary({ ...hold, events: 3000, accepted: 1500, rejected: 2, open: 1498, customers: 0 }))
+    .toContain('Of 3,000 events that waited, 1,500 are accepted, 2 were turned down and need you and 1,498 are still on their way.');
 });

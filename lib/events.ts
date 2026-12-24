@@ -22,7 +22,7 @@ export interface EventFilter extends EventMatch {
 
 const DELIVERIES = `
   select json_agg(json_build_object('appId', a.id, 'app', a.name, 'colour', a.colour, 'state', d.state,
-           'status', d.last_status, 'late', d.accepted_at is not null and ${TOOK_LONG}, 'acceptedAt', d.accepted_at) order by a.created_at, a.id)
+           'status', d.last_status, 'late', d.accepted_at is not null and ${TOOK_LONG}, 'acceptedAt', d.accepted_at, 'removed', a.removed_at is not null) order by a.created_at, a.id)
   from deliveries d join apps a on a.id = d.app_id where d.event_id = e.id`;
 
 /**
@@ -115,7 +115,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
   const event = rows[0];
   if (!event) return undefined;
   const { rows: deliveries } = await pool.query(
-    `select d.id, d.state, d.accepted_at, d.dismissed_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at,
+    `select d.id, d.state, d.accepted_at, d.dismissed_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at, a.removed_at,
             case when d.state <> 'waiting' then null when a.held_at is not null then greatest(a.next_probe_at, a.resume_after)
                  else greatest(d.next_try_at, a.resume_after) end as next_try
      from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at, a.id`,
@@ -145,6 +145,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
       dismissedAt: delivery.dismissed_at?.toISOString() ?? null,
       lastTriedAt: delivery.last_tried_at,
       held: delivery.held_at !== null,
+      removed: delivery.removed_at !== null,
       tries: attempts.find((attempt: Raw) => attempt.delivery_id === delivery.id)?.tries ?? 0,
       attempts: attempts.filter((attempt: Raw) => attempt.delivery_id === delivery.id).map(toAttempt),
     })),

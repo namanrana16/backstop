@@ -78,10 +78,11 @@ npm run operator -- workspace "Riya's store"
 npm run operator -- app <workspace> "Orders app" https://... --customers-notice
 npm run operator -- source <workspace> stripe "Stripe" --secret whsec_...
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
-npm run operator -- list <workspace>                              # the ids the next three need
+npm run operator -- list <workspace>                              # the ids the next four need
 npm run operator -- app-url <workspace> <app> https://...         # the app moved; what waits goes there
 npm run operator -- source-secret <workspace> <source> --secret whsec_...
-npm run operator -- backfill <workspace> <app>                    # events that arrived before any app
+npm run operator -- backfill <workspace> <app>                    # events that arrived before any app, oldest first
+npm run operator -- remove-app <workspace> <app>                  # gone for good: says what would happen, --yes does it
 npm run operator -- new-link <workspace>                          # the link got out: the old one stops working at once
 ```
 
@@ -115,7 +116,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 - Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
 - An app that takes longer than 10 seconds but does its work anyway will get events again. While it is on hold, one event goes out about once a minute, each waiting one in turn. Answer first, then do the slow part.
-- **Of the sender's own headers only `Content-Type` is passed on**, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. The type is in `backstop-type`, and requests are signed by us. A handler written for the sender needs those two changes. **Our signature covers the id, the time and the body, not `backstop-type`.** Where the body says what happened, as Stripe's does, read it there. Shopify and GitHub leave it out of the body, so there `backstop-type` is all there is. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.
+- **The sender's signature isn't passed on. Requests are signed by us**, so a handler written for Stripe, Shopify or GitHub has to check ours instead. `Content-Type`, `X-Shopify-Topic`, `X-Shopify-Shop-Domain`, `X-Shopify-API-Version` and `X-GitHub-Event` do come through, and `backstop-type` says what happened for every sender. **Our signature covers the id, the time and the body, and none of those headers.** Where the body says what happened, as Stripe's does, read it there. Shopify and GitHub leave it out of the body, so there a header is all there is. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.
 
 **Security**
 
@@ -129,8 +130,8 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 - **Adding an app or a sender needs the command line.** If visitors could enter an address, they could make our server call any address on its network. Evaluators can use the practice apps, or send from their own script.
 - **If the worker dies, Riya gets no message about it.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. `/api/health` is there so that a monitor outside can tell whoever runs it.
 - **While an app is down for less than 30 minutes, no message is sent.** It heals by itself. If it was on hold for 5 minutes or more, one message afterwards says how many events waited and how many customers were affected. Now lists them for a week.
-- **If Backstop's own database is down, nothing says so afterwards.** Senders hear 503. Stripe and Shopify try again. GitHub doesn't, so send those again from its list of recent deliveries.
-- An app that is gone for good can't be removed. What waits for it can be marked as handled, one event at a time.
+- **While Backstop's own database is down, senders hear 503.** Stripe tries again for up to 3 days, Shopify for about 4 hours. GitHub doesn't, and it lets you resend for 3 days. If it lasted over a minute, Now says afterwards from when to when. That is what the worker saw: nothing can be written during the outage itself, there is no note if the worker was off as well, and one that was restarted in the middle only knows the rest.
+- `remove-app` can't be undone by a command. Add the app again, as a new one. After an update, use it only once the site and the worker are both on the new version: the old one doesn't know that an app can be removed.
 - If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.
 - In a workspace with thousands of events, search reads them all.
@@ -141,6 +142,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 - On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 12](docs/design/reviews/12-remediation.md).
 - Only on a test machine: a whole day at a made-up store, with an app's server and our worker switched off in turn (all 162 events reached both apps), the database stopped in the middle of traffic (nothing lost), 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
+- In a real browser, but by hand and not in the tests: the header from 320 px up, going offline, typing dates, the keyboard focus after each button, and names of 300 letters or written from right to left.
 - Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.
 
 ## Assumptions

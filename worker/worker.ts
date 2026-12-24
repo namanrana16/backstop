@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { isUnreachable } from '../lib/db';
 import { sweepAlerts } from '../lib/engine/alerts';
 import { appsWithWork, claim, finish, type Answer, type Claimed } from '../lib/engine/lane';
 import { PracticeMemory } from '../lib/engine/memory';
@@ -8,6 +9,8 @@ import { send } from '../lib/engine/send';
 
 const TICK_MS = 1_000;
 const LONGEST_PAUSE_MS = 30_000;
+/** After a shorter time out of reach most senders have tried again already. Twice the longest pause, so no pause looks like one. */
+const GAP_WORTH_NOTING_SECONDS = 60;
 /** Longer than a request may take, shorter than Railway waits before killing us. */
 const STOP_WITHIN_MS = 12_000;
 
@@ -25,6 +28,10 @@ export class Worker {
   private lastHour = 0;
   private readonly memory = new PracticeMemory();
 
+  /** When the database last answered, by a clock that only runs forward. Until it does, from our start. */
+  private lastAnswer = performance.now();
+  private outOfReach = false;
+
   constructor(
     private readonly pool: pg.Pool,
     private readonly publicUrl: string,
@@ -38,7 +45,7 @@ export class Worker {
         await this.tick();
         pause = TICK_MS;
       } catch (error) {
-        console.error('The worker could not reach the database:', (error as Error).message);
+        this.note(error as Error);
         pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
       }
       await sleep(pause);
@@ -51,9 +58,14 @@ export class Worker {
     await Promise.race([Promise.all([...this.turns.values(), this.choosing, ...this.messages]), sleep(STOP_WITHIN_MS)]);
   }
 
+  /** Remembers that the database was gone, so that the next good tick can write it down. */
+  note(error: Error) {
+    console.error('A round of the worker failed:', error.message);
+    if (isUnreachable(error)) this.outOfReach = true;
+  }
+
   async tick(): Promise<void> {
-    await this.pool.query(
-      `insert into worker_status (seen_at) values (now()) on conflict (only_row) do update set seen_at = now()`);
+    await this.heartbeat();
     for (const appId of await appsWithWork(this.pool)) this.startTurn(appId);
     await sweepAlerts(this.pool);
     this.sendMessages();
@@ -72,6 +84,25 @@ export class Worker {
       })
       .catch(complain)
       .finally(() => (this.choosing = null));
+  }
+
+  /**
+   * Also writes down how long the database was out of reach, if it was: senders may have been refused, and nothing
+   * could be written while it lasted. Not from before our own start, and not while another worker still reached it.
+   */
+  private async heartbeat(): Promise<void> {
+    const silent = this.outOfReach ? (performance.now() - this.lastAnswer) / 1000 : 0;
+    await this.pool.query(
+      `with beat as (
+         insert into worker_status (seen_at) values (now()) on conflict (only_row) do update set seen_at = now()
+       )
+       -- The heartbeat as it was before this statement.
+       insert into gaps (from_at) select last from (
+         select greatest(now() - make_interval(secs => $1), (select seen_at from worker_status)) as last) gap
+       where last <= now() - make_interval(secs => $2)`,
+      [silent, GAP_WORTH_NOTING_SECONDS]);
+    this.lastAnswer = performance.now();
+    this.outOfReach = false;
   }
 
   /** Not awaited by anyone: one slow app must never hold up another. */

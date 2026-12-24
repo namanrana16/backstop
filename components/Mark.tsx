@@ -13,6 +13,9 @@ const WORDS: Record<MarkState, string> = {
   dismissed: 'Handled by you',
 };
 
+/** What a removed app was never given, or never took. Nobody handled it: the app was gone. */
+export const NEVER_ACCEPTED = 'Never accepted';
+
 /** A state, always as a shape and words, so it never depends on colour. */
 export function Mark({ state, children, late }: { state: MarkState; children?: React.ReactNode; late?: boolean }) {
   return (

@@ -59,6 +59,13 @@ function refusal(about: string, refusedWith: number | null, latest: number | nul
   return { still, status, text };
 }
 
+/** For times when our own database was out of reach. The worker saw it, not the site, so senders "may" have been refused. */
+export function gapText({ gaps, resendGitHub }: Pick<NowView, 'gaps' | 'resendGitHub'>, clock: (iso: string) => string): string {
+  const times = gaps.map(({ from, to }) => `from ${clock(from)} to ${clock(to)}`).join(', and ');
+  const github = resendGitHub ? " GitHub doesn't: resend from its list of recent deliveries." : '';
+  return `Backstop couldn't reach its own database ${times}, so senders may have been refused. Stripe tries again by itself for days, and Shopify for about 4 hours.${github}`;
+}
+
 const secondsBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 1000;
 const others = (n: number) => (n > 0 ? `, and so ${n === 1 ? 'is 1 other app' : `are ${n} other apps`}` : '');
 
@@ -84,7 +91,7 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     return {
       tone: 'empty',
       text: 'No app is connected yet.',
-      detail: view.events ? `${count(view.events, 'event')} saved here, but there was nowhere to send ${view.events === 1 ? 'it' : 'them'}.` : 'Add one with the operator command in the README.',
+      detail: view.unsent ? `${count(view.unsent, 'event')} saved here, but there was nowhere to send ${view.unsent === 1 ? 'it' : 'them'}.` : 'Add one with the operator command in the README.',
     };
   }
   if (workerPaused(view)) {
@@ -194,8 +201,8 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     };
   }
   if (late[0]) {
-    // Not "everything", if she dismissed something: that one never arrived.
-    const all = apps.some((app) => app.dismissed) ? '' : 'Everything has arrived. ';
+    // Not "everything", if something was dismissed: that one never arrived.
+    const all = view.dismissed ? '' : 'Everything has arrived. ';
     return {
       tone: 'back',
       text: `${all}${count(late[0].acceptedLate, 'event')} reached ${late[0].name} late.`,
@@ -221,8 +228,9 @@ function quietDetail({ eventsToday, dismissedToday }: NowView): string {
   if (!eventsToday) return 'No events in the last 24 hours. Nothing is waiting or needs you.';
   const events = `${count(eventsToday, 'event')} in the last 24 hours`;
   if (!dismissedToday) return `${events}, all accepted.`;
-  if (dismissedToday === eventsToday) return `${events}. You handled ${eventsToday === 1 ? 'it' : 'them'} yourself.`;
-  return `${events}. You handled ${dismissedToday.toLocaleString('en')} yourself, and the rest were accepted.`;
+  if (dismissedToday === eventsToday) return `${events}. ${eventsToday === 1 ? 'It was' : 'All were'} marked as handled.`;
+  // Not "you handled": it may have been whoever removed an app.
+  return `${events}. ${dismissedToday.toLocaleString('en')} ${dismissedToday === 1 ? 'was' : 'were'} marked as handled, and the rest were accepted.`;
 }
 
 /** Apps on hold that neither the sentence nor a card mentions, because something else comes first. */

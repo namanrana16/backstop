@@ -216,3 +216,24 @@ test('"Accepted late" lists exactly the events the number beside the app counts'
   expect([onTime, waiting].some((id) => saysLate.includes(id))).toBe(false);
   expect((await listEvents(pool, store.workspaceId, { app: store.analytics, state: 'late' })).events).toEqual([]);
 });
+
+test('a time when our database was out of reach is on Now for 3 days, for stores that were open then', async () => {
+  const store = await createStore(pool);
+  await elapse(pool, 3600);
+  await pool.query(`insert into gaps (from_at, to_at) values (now() - interval '20 minutes', now())`);
+  const later = await createStore(pool);
+  expect((await now(store)).gaps).toEqual([{ from: expect.any(String), to: expect.any(String) }]);
+  expect((await now(later)).gaps).toEqual([]);
+  // One that opened in the middle of it hears only of its own part.
+  await pool.query(`update workspaces set created_at = now() - interval '5 minutes' where id = $1`, [later.workspaceId]);
+  const [part] = (await now(later)).gaps;
+  expect((Date.parse(part!.to) - Date.parse(part!.from)) / 60_000).toBeCloseTo(5, 1);
+  // A practice store's GitHub is made up. There is nothing to resend.
+  expect((await now(store)).resendGitHub).toBe(false);
+  await pool.query('update workspaces set practice = false');
+  expect((await now(store)).resendGitHub).toBe(true);
+  await pool.query(`delete from sources where kind = 'github'`);
+  expect((await now(store)).resendGitHub).toBe(false);
+  await elapse(pool, 3 * 24 * 3600 + 1);
+  expect((await now(store)).gaps).toEqual([]);
+});

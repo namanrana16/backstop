@@ -29,7 +29,8 @@ export interface Claimed {
   signingSecret: string;
   sourceKind: SourceKind;
   type: string;
-  contentType: string;
+  /** The sender's, as we kept them. Most must not leave here: see `requestHeaders`. */
+  headers: Record<string, string>;
   body: Buffer;
 }
 
@@ -95,7 +96,7 @@ export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT, hasRoom
 /** Records an answer and decides what happens next to the delivery and to its lane. */
 export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise<void> {
   return transaction(pool, async (db) => {
-    const app = await lockApp(db, claimed.appId);
+    const app = await lockApp(db, claimed.appId, true);
     if (!app) return; // The workspace was cleared while we were sending.
     const conflict = answer.status === 409 && mayHaveItAlready(await earlierAnswers(db, claimed));
     const result = conflict ? 'trouble' : readAnswer(answer.status);
@@ -201,17 +202,58 @@ export function dismissAll(pool: pg.Pool, workspaceId: string, appId: string, as
   });
 }
 
-/** Only events that never had an app. Serialize the choice across different target apps. */
+/** Only events that never had an app, in the order they arrived. Serialize the choice across different target apps. */
 export function backfill(pool: pg.Pool, workspaceId: string, appId: string): Promise<number> {
   return transaction(pool, async (db) => {
     await db.query('select id from workspaces where id = $1 for no key update', [workspaceId]);
     if (!(await belongsTo(db, appId, workspaceId)) || !(await lockApp(db, appId))) return 0;
     const { rowCount } = await db.query(
-      `insert into deliveries(event_id, app_id, delayed)
-       select e.id, $2, true from events e where e.workspace_id = $1
+      // The lane sends by `created_at`. How long each has waited counts from `queued_at`, which is now.
+      `insert into deliveries(event_id, app_id, delayed, created_at)
+       select e.id, $2, true, e.received_at from events e where e.workspace_id = $1
          and not exists (select 1 from deliveries d where d.event_id = e.id)
        on conflict (event_id, app_id) do nothing`, [workspaceId, appId]);
     return rowCount ?? 0;
+  });
+}
+
+export interface Removal {
+  name: string;
+  waiting: number;
+  needsYou: number;
+  /** Being sent at this moment. Then it isn't removed. */
+  sending: number;
+  removed: boolean;
+}
+
+/**
+ * For an app that is gone for good. Handles what is left for it, as she would, and then closes the lane.
+ * What it was sent before stays on record. Without `confirmed` it only counts. Null if there is no such app.
+ */
+export function removeApp(pool: pg.Pool, workspaceId: string, appId: string, confirmed: boolean): Promise<Removal | null> {
+  return transaction(pool, async (db) => {
+    // Saving an event takes this lock first too. So none can slip in between, and wait for ever.
+    await db.query('select id from workspaces where id = $1 for no key update', [workspaceId]);
+    if (!(await belongsTo(db, appId, workspaceId)) || !(await lockApp(db, appId))) return null;
+    // What a worker died with is nobody's any more.
+    const left = `(state in ('waiting', 'needs_you') or (state = 'sending' and lease_until < now()))`;
+    const { rows } = await db.query<Omit<Removal, 'removed'>>(
+      `select a.name, count(*) filter (where state in ('waiting', 'sending') and ${left})::int as waiting,
+              count(*) filter (where state = 'needs_you' and accepted_at is null)::int as "needsYou",
+              count(*) filter (where state = 'sending' and not ${left})::int as sending
+       from apps a left join deliveries d on d.app_id = a.id where a.id = $1 group by a.id`, [appId]);
+    const found = rows[0]!;
+    if (!confirmed || found.sending) return { ...found, removed: false };
+    await db.query(
+      `update attempts t set result = 'unknown', finished_at = now() from deliveries d
+       where d.id = t.delivery_id and d.app_id = $1 and t.finished_at is null`, [appId]);
+    await drop(db, appId, left, []);
+    // Quietly: whoever ran the command knows.
+    await db.query(
+      `update alerts set closed_at = coalesce(closed_at, now()), close_sent_at = coalesce(close_sent_at, now()) where app_id = $1`, [appId]);
+    await db.query(
+      `update apps set removed_at = now(), held_at = null, next_probe_at = null, resume_after = null where id = $1`, [appId]);
+    return { ...found, removed: true };
   });
 }
 
@@ -257,14 +299,15 @@ export function emptyStore(pool: pg.Pool, workspaceId: string): Promise<void> {
 /**
  * `for no key update` and not `for update`: saving an event briefly shares a lock on this row through
  * its foreign key. The stronger lock would let one stuck lane stop us receiving events.
+ * A removed app has no lane any more. Nothing can change anything for it but a late answer.
  */
-async function lockApp(db: pg.PoolClient, appId: string): Promise<App | undefined> {
+async function lockApp(db: pg.PoolClient, appId: string, evenRemoved = false): Promise<App | undefined> {
   const { rows } = await db.query<App>(
     `select id, practice_mode is not null as practice, held_at is not null as held, coalesce(extract(epoch from now() - held_at), 0)::float as held_seconds,
             coalesce(next_probe_at <= now(), false) as probe_due, coalesce(resume_after > now(), false) as told_to_wait,
             last_accepted_at, last_result, now() as now
-     from apps where id = $1 for no key update`,
-    [appId],
+     from apps where id = $1 and (removed_at is null or $2) for no key update`,
+    [appId, evenRemoved],
   );
   return rows[0];
 }
@@ -320,8 +363,7 @@ async function startAttempts(db: pg.PoolClient, chosen: Chosen[], probing: boole
        returning id, delivery_id, number, kind
      )
      select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, d.generation, d.event_id as "eventId",
-            a.id as "appId", a.url, a.signing_secret as "signingSecret", s.kind as "sourceKind", e.type, e.body,
-            coalesce(e.headers ->> 'content-type', 'application/json') as "contentType"
+            a.id as "appId", a.url, a.signing_secret as "signingSecret", s.kind as "sourceKind", e.type, e.body, e.headers
      from started t join deliveries d on d.id = t.delivery_id join apps a on a.id = d.app_id
        join events e on e.id = d.event_id join sources s on s.id = e.source_id
      order by d.created_at, d.id`,
@@ -458,14 +500,14 @@ async function requeue(db: pg.PoolClient, appId: string, condition: string, valu
   return rowCount ?? 0;
 }
 
-/** `condition` as for `requeue`. It must leave out 'sending': the app may be about to say yes. */
+/** `condition` as for `requeue`. It must leave out what is being sent now: the app may be about to say yes. */
 async function drop(db: pg.PoolClient, appId: string, condition: string, values: unknown[]): Promise<number> {
   const app = await lockApp(db, appId);
   if (!app) return 0;
   // An extra copy of something the app already has goes back to being accepted.
   const { rowCount } = await db.query(
     `update deliveries set state = case when accepted_at is null then 'dismissed' else 'accepted' end,
-       dismissed_at = case when accepted_at is null then now() end, unresolved_rejection = false
+       dismissed_at = case when accepted_at is null then now() end, unresolved_rejection = false, lease_token = null, lease_until = null
      where app_id = $1 and ${condition}`,
     [appId, ...values],
   );

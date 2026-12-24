@@ -1,4 +1,4 @@
-import { Mark } from '@/components/Mark';
+import { Mark, NEVER_ACCEPTED } from '@/components/Mark';
 import type { AppView, EventRow } from '@/lib/view';
 import styles from './events.module.css';
 
@@ -23,7 +23,7 @@ export function EventCopies({ apps, deliveries }: { apps: Column[]; deliveries: 
                 <Mark state="accepted" late={delivery.late} />
                 <ExtraCopy state={delivery.state} />
               </div>
-            ) : <Mark state={delivery.state} />}
+            ) : <Mark state={delivery.state}>{delivery.removed ? NEVER_ACCEPTED : undefined}</Mark>}
           </li>
         );
       })}

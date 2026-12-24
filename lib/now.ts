@@ -18,17 +18,22 @@ export async function findWorkspace(pool: pg.Pool, token: string): Promise<Works
   return rows[0];
 }
 
+/** GitHub lets nobody resend anything older, so after that a gap is nothing to act on. */
+const GITHUB_RESEND_DAYS = 3;
+
 /** Everything on the Now screen. */
 export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowView> {
   // Written at most once a minute: this runs every 2 seconds for every open page.
   await pool.query(`update workspaces set last_seen_at = now() where id = $1 and last_seen_at < now() - interval '1 minute'`, [workspace.id]);
-  const [totals, apps, alerts, people, inbox] = await Promise.all([
+  const [totals, apps, alerts, people, inbox, gaps] = await Promise.all([
     pool.query(
       `select now() as at, (select seen_at from worker_status) as worker,
               count(*)::int as events, count(*) filter (where received_at > now() - interval '24 hours')::int as today,
               count(*) filter (where received_at > now() - interval '24 hours'
                 and exists (select 1 from deliveries d where d.event_id = events.id and d.state = 'dismissed'))::int as dismissed_today,
-              count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent
+              count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent,
+              exists (select 1 from sources where workspace_id = $1 and kind = 'github') as github,
+              exists (select 1 from deliveries d join apps a on a.id = d.app_id where a.workspace_id = $1 and d.state = 'dismissed') as dismissed
        from events where workspace_id = $1`,
       [workspace.id],
     ),
@@ -36,8 +41,11 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     readAlerts(pool, workspace),
     followUp(pool, workspace.id),
     pool.query(`select id, text, received_at from inbox_messages where workspace_id = $1 order by received_at desc limit 20`, [workspace.id]),
+    pool.query(
+      `select greatest(from_at, w.created_at) as from_at, to_at from gaps join workspaces w on w.id = $1
+       where to_at > w.created_at and to_at > now() - interval '${GITHUB_RESEND_DAYS} days' order by to_at desc limit 3`, [workspace.id]),
   ]);
-  const { at, worker, events, today, dismissed_today: dismissedToday, unsent } = totals.rows[0];
+  const { at, worker, events, today, dismissed_today: dismissedToday, unsent, github, dismissed } = totals.rows[0];
   return {
     at: at.toISOString(),
     name: workspace.name,
@@ -49,7 +57,11 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     events,
     eventsToday: today,
     dismissedToday,
+    dismissed,
     unsent,
+    gaps: gaps.rows.map((row) => ({ from: row.from_at.toISOString(), to: row.to_at.toISOString() })),
+    // A practice store's GitHub is made up.
+    resendGitHub: github && !workspace.practice,
     inbox: inbox.rows.map((row) => ({ id: row.id, text: row.text, receivedAt: row.received_at.toISOString() })),
   };
 }
@@ -76,7 +88,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
      left join lateral (
        select opened_at, closed_at from alerts where app_id = a.id and kind = 'held' and closed_at > now() - interval '${RECORD_DAYS} days'
        order by closed_at desc limit 1) hold on true
-     where a.workspace_id = $1 order by a.created_at, a.id`,
+     where a.workspace_id = $1 and a.removed_at is null order by a.created_at, a.id`,
     [workspaceId],
   );
   return rows.map((row) => ({
