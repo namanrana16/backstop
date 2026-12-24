@@ -1,11 +1,11 @@
 import pg from 'pg';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { testDatabaseUrl } from './test-database';
 
 // The delivery engine depends on two workers never claiming the same row.
 // This proves the test database can show that, before any engine code exists.
 
-const url = process.env.TEST_DATABASE_URL;
-if (!url) throw new Error('TEST_DATABASE_URL is not set. Tests need a real Postgres they may wipe.');
+const url = testDatabaseUrl();
 
 const first = new pg.Client({ connectionString: url });
 const second = new pg.Client({ connectionString: url });

@@ -3,10 +3,9 @@ import { afterAll, beforeEach } from 'vitest';
 import { openPool } from '@/lib/db';
 import type { SourceKind } from '@/lib/types';
 import { createPracticeStore } from '@/lib/workspaces';
+import { testDatabaseUrl } from './test-database';
 
-const url = process.env.TEST_DATABASE_URL;
-if (!url) throw new Error('TEST_DATABASE_URL is not set. Tests need a real Postgres they may wipe.');
-if (url === process.env.DATABASE_URL_DIRECT) throw new Error('The test database is the live one. Tests wipe it.');
+const url = testDatabaseUrl();
 
 export interface Store {
   workspaceId: string;
@@ -18,7 +17,7 @@ export interface Store {
 
 /** One pool per test file, with every table emptied before each test. */
 export function useDatabase(): pg.Pool {
-  const pool = openPool(url!, 10);
+  const pool = openPool(url, 10);
   beforeEach(async () => {
     await pool.query('truncate workspaces, worker_status cascade');
   });

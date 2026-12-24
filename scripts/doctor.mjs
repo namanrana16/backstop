@@ -57,8 +57,10 @@ async function checkDatabases() {
     if (!url) report('fix', name, 'Not set. Add it to .env.local');
     else await checkDatabase(name, url);
   }
-  if (process.env.TEST_DATABASE_URL && process.env.TEST_DATABASE_URL === process.env.DATABASE_URL_DIRECT) {
-    report('fix', 'Test database', 'Same as the live one. Tests wipe their database');
+  const [site, worker, test] = urls.map(([, url]) => url);
+  const { sameDatabase } = await import('../lib/connection.mjs');
+  if (test && [site, worker].some((live) => live && sameDatabase(test, live))) {
+    report('fix', 'Test database', 'Same as the live one, or an address can’t be read. Tests wipe their database');
   }
 }
 
