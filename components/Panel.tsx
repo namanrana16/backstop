@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import type { SampleKind } from '@/lib/practice/payloads';
 import type { PracticeMode, SourceKind } from '@/lib/types';
@@ -212,11 +212,14 @@ function Connect() {
       )}
       <section>
         <h3>Where senders should post</h3>
+        <p className="small">
+          Anyone who has this workspace&apos;s link can open this page and read the secrets below. Share the link as you would a password.
+        </p>
         {data.sources.filter((source) => source.kind !== 'custom').map((source) => (
           <div key={source.address} className={styles.pair}>
             <h4>{source.name}</h4>
             <Copyable label={`${source.name} address`} text={source.address} />
-            {source.secret && <Copyable label={`${source.name} signing secret`} text={source.secret} hidden />}
+            {source.secret && <Secret label={`${source.name} signing secret`} text={source.secret} />}
           </div>
         ))}
       </section>
@@ -230,10 +233,11 @@ function Connect() {
           An event can arrive twice, and in any order. Save <code>webhook-id</code> in a unique column in the same transaction as your
           own work, and ignore ids you already have.
         </p>
+        <SentHeaders />
         {data.apps.map((app) => (
           <div key={app.name} className={styles.pair}>
             <h4>{app.name}</h4>
-            <Copyable label={`${app.name} secret`} text={app.secret} hidden />
+            <Secret label={`${app.name} secret`} text={app.secret} />
           </div>
         ))}
       </section>
@@ -241,7 +245,49 @@ function Connect() {
   );
 }
 
-function Copyable({ label, text, hidden }: { label: string; text: string; hidden?: boolean }) {
+const HEADERS: [name: string, meaning: string][] = [
+  ['webhook-id', "The event's id, the same on every try"],
+  ['webhook-timestamp', 'When we sent this try, in seconds since 1970'],
+  ['webhook-signature', "Signs the two above and the body with the app's secret"],
+  ['backstop-type', 'What happened, such as payment_intent.succeeded or orders/create'],
+  ['backstop-source', 'Who sent it: stripe, shopify, github or custom'],
+  ['backstop-attempt', 'Which try this is, from 1'],
+  ['Content-Type', 'The same as the sender gave'],
+  ['User-Agent', 'Backstop/1'],
+];
+
+export function SentHeaders() {
+  return (
+    <>
+      <p className="small">
+        The body is exactly what the sender sent. Of the sender&apos;s own headers only Content-Type is passed on, so a handler written for{' '}
+        <code>Stripe-Signature</code>, <code>X-Shopify-Topic</code> or <code>X-GitHub-Event</code> needs to read these instead:
+      </p>
+      <dl className={styles.headers}>
+        {HEADERS.map(([name, meaning]) => (
+          <div key={name}>
+            <dt><code>{name}</code></dt>
+            <dd className="small">{meaning}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+/** Hidden from whoever is looking over her shoulder, and from nobody else: see the note above the first one. */
+export function Secret({ label, text }: { label: string; text: string }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <Copyable label={label} text={text} covered={!shown}>
+      <Button onClick={() => setShown(!shown)} aria-label={`${shown ? 'Hide' : 'Show'} ${label}`}>
+        {shown ? 'Hide' : 'Show'}
+      </Button>
+    </Copyable>
+  );
+}
+
+function Copyable({ label, text, covered, children }: { label: string; text: string; covered?: boolean; children?: ReactNode }) {
   const [copied, setCopied] = useState(false);
   const copy = useAction(async () => {
     await navigator.clipboard.writeText(text).catch(() => {
@@ -252,10 +298,13 @@ function Copyable({ label, text, hidden }: { label: string; text: string; hidden
   });
   return (
     <div className={styles.copyable}>
-      <code>{hidden ? `${text.slice(0, 9)}…` : text}</code>
-      <Button onClick={copy.run} aria-label={copied ? `Copied ${label}` : `Copy ${label}`}>
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
+      <code>{covered ? '••••••••' : text}</code>
+      <div className={styles.tools}>
+        {children}
+        <Button onClick={copy.run} aria-label={copied ? `Copied ${label}` : `Copy ${label}`}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
       {copy.error && <p className="small" role="alert">{copy.error}</p>}
     </div>
   );

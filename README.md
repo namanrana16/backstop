@@ -12,7 +12,8 @@ No login. "Open a practice store" makes a private one with made-up customers and
 
 1. Open a practice store, then **Practice**, then **Simulate an outage**. Orders app goes down for 20 seconds while 8 events arrive. Watch it hold, come back and catch up with no clicks. Analytics app carries on.
 2. Set Orders app to **Turning events down (422)** and send something. Set it back to **Working** and press **Send it again**.
-3. Search **Events** for a customer's name and open one to see every try and every answer.
+3. Fixed an order by hand instead? **I've handled this** takes it off the list. **Send again** undoes that.
+4. Search **Events** for a customer's name and open one to see every try and every answer.
 
 To use your own script: **Practice**, then **Use your own script**, gives an address that takes any JSON. This sends 100 events to it in 10 seconds and checks that every accepted one was saved:
 
@@ -43,7 +44,7 @@ npm test                   # wipes the test database
 | `DATABASE_URL` | Site | Postgres. On Supabase, the transaction pooler, port 6543 |
 | `DATABASE_URL_DIRECT` | Worker, migrations, operator command | The same database. On Supabase, the session pooler, port 5432 |
 | `TEST_DATABASE_URL` | Tests | A different database, which tests empty |
-| `PUBLIC_URL` | Site, worker | The site's public address, without a slash at the end |
+| `PUBLIC_URL` | Site, worker, operator command | The site's public address, without a slash at the end |
 | `VISITOR_SALT` | Site | Any long random text. Lets us limit practice stores per visitor and keep only a hash of their address. If it is missing the limit still works, but less strictly |
 
 ## Deploy it
@@ -52,9 +53,15 @@ Keep the three in the same part of the world: every delivery makes several trips
 
 1. **Supabase:** create the project. Turn off the Data API, which we don't use. Row security is on for every table as a second lock.
 2. **Vercel:** import the repo. Set `DATABASE_URL`, `PUBLIC_URL` and `VISITOR_SALT`, and set the function region near the database.
-3. **Railway:** a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT` and `PUBLIC_URL`.
+3. **Railway** (its trial is a one-time $5 that expires after 30 days; after that, move the project to the Free or Hobby plan or deliveries stop): a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT` and `PUBLIC_URL`.
 
 The site says "Deliveries are paused on our side" until the worker is running.
+
+### Updating it
+
+**Run `npm run migrate` before you push.** The site and the worker deploy separately, and either can be first. The version that is running keeps working on a database that has the new migrations. The other way round doesn't work: a new version on an old database can fail to open pages, and can send an app the same event every 30 seconds because it can't write down the answer. Railway also runs the migrations before it starts the worker, but the site may be live before that.
+
+The tests, types and build run on GitHub for every push: [.github/workflows/test.yml](.github/workflows/test.yml). They use a database made for that run, and no secrets.
 
 ## Use it for a real store
 
@@ -86,14 +93,41 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 ## Known problems
 
+**What it can't know or do**
+
 - Backstop can only account for events that reached it. Fetching missed ones from Stripe, Shopify and GitHub is the first thing to build next.
 - Bodies over 4 MB are refused, and Riya is told. Over about 4.5 MB the host refuses them first and we never know. GitHub can send up to 25 MB and doesn't retry.
-- Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
+- **If an app answered 200 and then lost the orders, each event must be sent again by itself.** Only events an app turned down can be sent again together.
+- **A new app gets events from then on, not old ones.** `backfill` covers only events that arrived before there was any app.
 - Every app gets every event. An app that answers 422 to a whole type of event will keep asking for Riya.
-- Anyone with a workspace's address can see everything in it.
+- The follow-up list reads customers from two Stripe events (`payment_intent.succeeded` and `checkout.session.completed`) and Shopify's `orders/*`. An event with a name or an order number but no email is listed by those. Any other late event is only counted.
+
+**What an app's developer should know**
+
+- Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
+- An app that takes longer than 10 seconds but does its work anyway will get events again. While it is on hold, one event goes out about once a minute, each waiting one in turn. Answer first, then do the slow part.
+- **Of the sender's own headers only `Content-Type` is passed on**, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. The type is in `backstop-type`, and requests are signed by us. A handler written for the sender needs those two changes. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.
+
+**Security**
+
+- **Anyone with a workspace's link can see everything in it, including the signing secrets.** Connect hides them until asked, which only helps against someone looking over your shoulder. There are no accounts, because the brief leaves them out. Alerts carry the link, so whoever can read that channel has it too.
+- Shopify and GitHub sign only the body. Someone who captured a genuine request could send it again under another id, and it would count as a new event. Stripe signs the time as well, so there it stops working after 5 minutes.
 - The connection to the database is encrypted, but the server's certificate isn't checked, because Supabase signs its own.
-- In a workspace with thousands of events, search reads them all.
+
+**Running it**
+
+- **Adding an app or a sender needs the command line.** If visitors could enter an address, they could make our server call any address on its network. Evaluators can use the practice apps, or send from their own script.
+- **If the worker dies, nobody is told.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. An outside monitor would fix this.
+- If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.
+- In a workspace with thousands of events, search reads them all.
+- The hourly cleanup of old practice stores can collide with a delivery to one of them. It then waits another hour.
+
+**Checked, and not checked**
+
+- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md), [08](docs/design/reviews/08-fixes.md) and [09](docs/design/reviews/09-hardening.md).
+- Only on a test machine: 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
+- Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.
 
 ## Assumptions
 
@@ -106,6 +140,5 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 - [PRODUCT.md](PRODUCT.md): the problem, the choices, what was left out
 - [ARCHITECTURE.md](ARCHITECTURE.md): how an event travels and what happens when things fail
 - [Design specification](docs/design/backstop.md), its [reviews](docs/design/reviews/) and the [simulation](docs/design/simulation/) behind the delivery rules
-- [Final plan](docs/PLAN.md)
 - Research: [short version](docs/research/findings.md), [full report](docs/research/full-report.md)
 - [How AI was used](ai/PROMPTS.md)

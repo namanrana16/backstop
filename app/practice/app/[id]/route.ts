@@ -1,6 +1,6 @@
 import { isId } from '@/lib/api';
 import { database } from '@/lib/db';
-import { sign } from '@/lib/engine/send';
+import { checkSignature } from '@/lib/practice/signature';
 import type { PracticeMode } from '@/lib/types';
 
 // A pretend app. It checks signatures the way Riya's developers should, then does as it was told.
@@ -27,10 +27,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!app) return Response.json({ message: 'There is no practice app here.' }, { status: 404 });
 
   const body = Buffer.from(await request.arrayBuffer());
-  const { 'webhook-id': eventId = '', 'webhook-timestamp': timestamp = '', 'webhook-signature': signature } = Object.fromEntries(request.headers);
-  if (signature !== `v1,${sign(app.secret, eventId, Number(timestamp), body)}`) {
-    return Response.json({ message: 'Bad signature.' }, { status: 401 });
-  }
+  const problem = checkSignature(app.secret, request.headers, body);
+  if (problem) return Response.json({ message: problem }, { status: 401 });
 
   if (app.mode === 'slow') await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
   const [status, message] = ANSWERS[app.mode];

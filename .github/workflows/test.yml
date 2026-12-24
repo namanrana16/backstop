@@ -1,10 +1,19 @@
 name: test
-on: push
+
+on:
+  push:
+  pull_request:
+
+# It only reads the code. No secret is used, and nothing is deployed from here.
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
+      # Made for this run and thrown away after it. The tests empty it.
       postgres:
         image: postgres:17
         env:
@@ -15,8 +24,10 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -25,3 +36,4 @@ jobs:
       - run: npm run migrate -- --test
       - run: npm test
       - run: npm run test:scripts
+      - run: npm run build

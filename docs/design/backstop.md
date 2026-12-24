@@ -288,7 +288,7 @@ Receiving never depends on the worker. If the worker is off, events are saved an
 |---|---|---|
 | Pages, API, receiving, practice apps | Vercel Hobby | No sleep. Bodies up to 4.5 MB, functions up to 300 s. Its scheduled jobs run once a day, so retries can't live here |
 | Database | Supabase free, as plain Postgres | 500 MB, two projects: live and test. Pauses after a quiet week, which a polling worker prevents. Vercel uses the transaction pooler (port 6543, no named prepared statements); the worker and migrations use the session pooler (5432). Turn off the Data API; we don't use it |
-| Worker | Railway free | $5 of credit a month, no card. It builds the `Dockerfile`. The pre-deploy command `node scripts/migrate.mjs` and 15 s of draining are set in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. The trial restarts a crashed service at most 10 times, so the worker waits out database errors instead of exiting. Fallback: Hobby at $5 |
+| Worker | Railway trial | A [one-time $5](https://docs.railway.com/pricing/free-trial) that expires after 30 days, with 1 GB of memory. Services then stop until the project moves to the Free or Hobby plan. It builds the `Dockerfile`. The pre-deploy command `node scripts/migrate.mjs` and 15 s of draining are set in the dashboard, not in `railway.json`: Railway stops reading that file on 1 January 2027, inside our 14 days. The trial restarts a crashed service at most 10 times, so the worker waits out database errors instead of exiting. Fallback: Hobby at $5 |
 
 Put all three near each other: each delivery makes several database trips. TypeScript throughout. Runtime dependencies are the ones already in `package.json`. No ORM: SQL is in the open because it is the part worth explaining.
 
@@ -463,9 +463,27 @@ The original body, byte for byte, with the original content type, signed by the 
 
 We sign afresh because Stripe's library rejects signatures over 5 minutes old, so passing on the original would make every late delivery fail.
 
+Of the sender's own headers only `Content-Type` is passed on, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. A handler written for the sender needs two changes: check our signature, and read the type from `backstop-type`. The Connect panel lists every header above, and a test keeps that list the same as what is sent.
+
+The practice app checks signatures the way a real one should, because people will copy it: a constant-time comparison of equal lengths, over the raw bytes, nothing older or newer than 5 minutes, and nothing at all while its secret is missing or too short.
+
 Delivery is at least once and unordered. An app should record `webhook-id` in a unique column in the same transaction as its own work.
 
 App and message addresses are set only by the operator and must be `https`. Practice apps are recognised by `practice_mode` and their address is built from `PUBLIC_URL`.
+
+### What browsers are told
+
+The workspace link is the only key, so it must not leak, and content from senders must never run.
+
+| Header | Where | Why |
+|---|---|---|
+| `Content-Security-Policy` with a nonce made for each request | Pages | Only our own scripts and styles run. No page can frame ours |
+| `Referrer-Policy: no-referrer` | Everything | A link out of a workspace would otherwise carry its address |
+| `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` | Everything | A payload is never taken for a web page. Older browsers don't frame us either |
+
+The policy is made in `proxy.ts`, because a nonce has to differ for each request. So every page has to be made on request too, including the one for an address that leads nowhere. On a developer's own computer it also allows eval and inline styles, because the Next.js tools need them. The rest is in `next.config.ts`.
+
+Connect hides signing secrets until asked. **That is only against someone looking over her shoulder.** Whoever has the workspace link can open Connect and read them, and the page says so. Real protection needs accounts, which the brief leaves out.
 
 ## 15. API and commands
 
@@ -522,6 +540,8 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 23. A 409 after a timeout is tried again, at most 3 times, without holding the lane. Any other 409 needs her at once.
 24. Dismissing works on what needs her or waits, never on what is being sent, also when a worker claims it at the same moment. It clears the headline, counts, alerts and follow-up line, keeps every try, and "Send again" undoes it.
 25. A healed outage and its late customers are there after 6 days and gone after 7, or when the store is emptied. One late event is never "All quiet". The copied list has late customers with the time their event was accepted. A customer without an email is listed by name and order.
+26. The practice app refuses a wrong, short, missing, stale, future or malformed signature, and everything while its secret is empty. It accepts one good signature of several.
+27. Every page carries the policy with a new nonce each time, and Next.js is told it. Events, the API and the practice apps don't wait for it. Every header we send to an app is in Connect.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 
