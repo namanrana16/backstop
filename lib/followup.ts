@@ -15,7 +15,7 @@ const LATE = `
          d.last_status, d.accepted_at, a.name as app
   from deliveries d join apps a on a.id = d.app_id join events e on e.id = d.event_id
   where a.workspace_id = $1 and a.customers_notice and (
-    (d.accepted_at is null and (d.state = 'needs_you' or d.delayed or d.queued_at < now() - make_interval(secs => $2)))
+    (d.accepted_at is null and d.state <> 'dismissed' and (d.state = 'needs_you' or d.delayed or d.queued_at < now() - make_interval(secs => $2)))
     or (d.accepted_at > now() - interval '24 hours'
         and (d.delayed or d.accepted_at - d.created_at > make_interval(secs => $2))))`;
 

@@ -148,7 +148,7 @@ export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string
       [deliveryId, workspaceId],
     );
     if (!rows[0]) return 0;
-    return requeue(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'accepted')
+    return requeue(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'accepted', 'dismissed')
       and last_tried_at::text is not distinct from $3 and (accepted_at is null or $4)`, [
       deliveryId, lastTriedAt, confirmDuplicate,
     ]);
@@ -160,6 +160,26 @@ export function sendAllAgain(pool: pg.Pool, workspaceId: string, appId: string, 
   return transaction(pool, async (db) => {
     if (!(await belongsTo(db, appId, workspaceId))) return 0;
     return requeue(db, appId, `state = 'needs_you' and accepted_at is null
+      and exists (select 1 from apps where id = $1 and rejection_version::text = $2)`, [version]);
+  });
+}
+
+/** "I've handled this", for one event that needs her or is waiting. Returns 0 if it is being sent or is settled. */
+export function dismiss(pool: pg.Pool, workspaceId: string, deliveryId: string): Promise<number> {
+  return transaction(pool, async (db) => {
+    const { rows } = await db.query<{ app_id: string }>(
+      `select d.app_id from deliveries d join apps a on a.id = d.app_id where d.id = $1 and a.workspace_id = $2`,
+      [deliveryId, workspaceId],
+    );
+    return rows[0] ? drop(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'waiting')`, [deliveryId]) : 0;
+  });
+}
+
+/** The same for everything the app turned down, if the list is still the one she saw. */
+export function dismissAll(pool: pg.Pool, workspaceId: string, appId: string, version: string): Promise<number> {
+  return transaction(pool, async (db) => {
+    if (!(await belongsTo(db, appId, workspaceId))) return 0;
+    return drop(db, appId, `state = 'needs_you' and accepted_at is null
       and exists (select 1 from apps where id = $1 and rejection_version::text = $2)`, [version]);
   });
 }
@@ -313,16 +333,21 @@ async function recordAttempt(db: pg.PoolClient, claimed: Claimed, answer: Answer
 
 async function markAccepted(db: pg.PoolClient, claimed: Claimed, status: number | null, resolving: boolean) {
   await db.query(
-    `update deliveries set state = 'accepted', unresolved_rejection = false, accepted_at = coalesce(accepted_at, now()), lease_token = null, lease_until = null,
+    `update deliveries set state = 'accepted', unresolved_rejection = false, dismissed_at = null, accepted_at = coalesce(accepted_at, now()), lease_token = null, lease_until = null,
        last_status = $2, last_error = null
      where id = $1`,
     [claimed.deliveryId, status],
   );
   // Finish holds the app lock. A concurrent 422 cannot slip between the check and close.
-  if (resolving) await db.query(
+  if (resolving) await closeTurnedDown(db, claimed.appId);
+}
+
+/** Closes the alert once nothing the app turned down is left. */
+async function closeTurnedDown(db: pg.PoolClient, appId: string) {
+  await db.query(
     `update alerts set closed_at = now() where app_id = $1 and kind = 'turned_down' and closed_at is null
        and not exists (select from deliveries where app_id = $1 and unresolved_rejection and accepted_at is null)`,
-    [claimed.appId],
+    [appId],
   );
 }
 
@@ -406,10 +431,36 @@ async function requeue(db: pg.PoolClient, appId: string, condition: string, valu
   const app = await lockApp(db, appId);
   if (!app) return 0;
   const { rowCount } = await db.query(
-    `update deliveries set state = 'waiting', generation = generation + 1, tries = 0, queued_at = now(), next_try_at = now(), next_kind = 'resend'
+    `update deliveries set state = 'waiting', generation = generation + 1, tries = 0, queued_at = now(), next_try_at = now(), next_kind = 'resend', dismissed_at = null
      where app_id = $1 and ${condition}`,
     [appId, ...values],
   );
   if (app.held && !app.told_to_wait && rowCount) await setNextProbe(db, appId, 0);
   return rowCount ?? 0;
+}
+
+/** `condition` as for `requeue`. It must leave out 'sending': the app may be about to say yes. */
+async function drop(db: pg.PoolClient, appId: string, condition: string, values: unknown[]): Promise<number> {
+  const app = await lockApp(db, appId);
+  if (!app) return 0;
+  // An extra copy of something the app already has goes back to being accepted.
+  const { rowCount } = await db.query(
+    `update deliveries set state = case when accepted_at is null then 'dismissed' else 'accepted' end,
+       dismissed_at = case when accepted_at is null then now() end, unresolved_rejection = false
+     where app_id = $1 and ${condition}`,
+    [appId, ...values],
+  );
+  if (!rowCount) return 0;
+  await closeTurnedDown(db, appId);
+  const { rowCount: left } = await db.query(`select from deliveries where app_id = $1 and state in ('waiting', 'sending') limit 1`, [appId]);
+  if (left) return rowCount;
+  // With nothing left for it, a refusing app is no longer her problem. No message: she just did this.
+  await db.query(
+    `update alerts set closed_at = now(), close_sent_at = now() where app_id = $1 and kind = 'refusing' and closed_at is null`, [appId]);
+  if (app.held) {
+    // The hold is over because nothing is left, not because the app came back. A closed record would say it did.
+    await db.query('update apps set held_at = null, next_probe_at = null, failures_in_a_row = 0 where id = $1', [appId]);
+    await db.query(`delete from alerts where app_id = $1 and kind = 'held' and closed_at is null`, [appId]);
+  }
+  return rowCount;
 }

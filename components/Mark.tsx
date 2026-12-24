@@ -10,6 +10,7 @@ const WORDS: Record<MarkState, string> = {
   trying: 'Trying again',
   held: 'On hold',
   needs_you: 'Needs you',
+  dismissed: 'Handled by you',
 };
 
 /** A state, always as a shape and words, so it never depends on colour. */
@@ -30,6 +31,8 @@ function shapeOf(state: MarkState) {
       return <path d="M1.5 6.5 4.5 9.5 10.5 2.5" fill="none" stroke="currentColor" strokeWidth="2" />;
     case 'needs_you':
       return <rect x="1" y="1" width="10" height="10" fill="currentColor" />;
+    case 'dismissed':
+      return <path d="M1 6h10" stroke="currentColor" strokeWidth="2" />;
     case 'held':
       return <path d="M3.5 1v10M8.5 1v10" stroke="currentColor" strokeWidth="2.5" />;
     default:

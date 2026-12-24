@@ -8,13 +8,13 @@ const clock = (iso: string) => iso.slice(11, 16);
 
 const app = (changes: Partial<AppView> = {}): AppView => ({
   id: 'orders', name: 'Orders app', colour: 'canary', customersNotice: true, practiceMode: null, heldSince: null, lastStatus: 200,
-  open: 0, sending: 0, needsYou: 0, extraFailed: 0, rejectionVersion: '0', rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
+  open: 0, sending: 0, needsYou: 0, dismissed: 0, extraFailed: 0, rejectionVersion: '0', rateLimited: false, oldestOpen: null, nextTry: null, lastHold: null, acceptedLate: 0, ...changes,
 });
 const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, unsent: 0, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -26,6 +26,12 @@ group('the sentence', () => {
     expect(say({})).toMatchObject({ tone: 'calm', text: 'All quiet.', detail: '214 events in the last 24 hours, all accepted.' });
     expect(say({ apps: [app(), app({ id: 'b', open: 1 })] }).tone).not.toBe('calm');
     expect(say({ apps: [app(), app({ id: 'b', needsYou: 1 })] }).tone).toBe('needs_you');
+  });
+
+  test('does not call dismissed events accepted', () => {
+    expect(say({ dismissedToday: 3 }).detail).toBe('214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted.');
+    expect(say({ events: 1, eventsToday: 1, dismissedToday: 1 }).detail).toBe('1 event in the last 24 hours. You handled it yourself.');
+    expect(say({ eventsToday: 0 }).detail).toBe('No events in the last 24 hours. Nothing is waiting or needs you.');
   });
 
   test('says so when our own worker is missing, before anything else', () => {

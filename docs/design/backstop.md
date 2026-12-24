@@ -102,7 +102,7 @@ Show the first line that is true:
 | Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
 | Held in the last 24 hours, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. (Under 2 minutes: "It was down for 22 seconds.") |
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
-| Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. |
+| Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If she dismissed some: 214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted. |
 
 The advice for a refusing app follows the status. 401 and 403: check its signing secret. 404, 405 and 410: check its address, or whether it is running. 3xx: it has moved; use its new address.
 
@@ -192,7 +192,11 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 |---|---|
 | **Send again**, one event to one app | A delivery that needs her. Also an accepted one, after "Orders app already accepted this. It may act on it twice." |
 | **Send all again**, per app | Every delivery that needs her for that app |
+| **I've handled this**, one event to one app | A delivery that needs her, or one still waiting. It becomes `dismissed`: we stop sending it |
+| **I've handled these**, per app | Every delivery that needs her for that app |
 | **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due. Off while the app has asked us to wait (429) |
+
+**Why she can dismiss.** If she fixes an order by hand, its event would otherwise keep the headline red for ever. "Never give up on an event" binds us, not her. So both buttons ask first. Dismissing keeps every try on record, takes the event out of the headline, the counts, the alerts and the follow-up list, and "Send again" undoes it. It is refused while the event is being sent, because the app may be about to say yes. If a late yes arrives anyway, the event becomes accepted, since the app has it. An extra copy of something already accepted goes back to accepted. When nothing is left waiting for a refusing app, that alert closes too, with no message: she did it herself. A hold with nothing left behind it ends without a record, because the app never came back.
 
 The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
 
@@ -200,7 +204,7 @@ The answer shows the number actually put back in line. A delivery being sent rig
 
 Customers Riya may need to write to.
 
-- **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 24 hours that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
+- **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her and wasn't dismissed, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 24 hours that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
 - **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Needs you, 422", "Trying again in 8 s", or "Accepted at 08:41".
 - Those still outstanding come first. The heading counts them: "2 customers are still waiting. For 9 more, Orders app accepted the event late." It doesn't say "need help", because during a short outage Riya is told to do nothing.
 - Events with no customer in them are one line at the end: "4 delayed events with no customer we could read."
@@ -316,7 +320,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
 | `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
-| `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Index (app_id, state, accepted_at) |
+| `deliveries` | id, event_id, app_id, state (`waiting`, `sending`, `accepted`, `needs_you`, `dismissed`), tries, delayed, queued_at, last_failed_at, last_tried_at, next_try_at, next_kind (`first`, `retry`, `resend`), lease_token, lease_until, last_status, last_error, accepted_at, dismissed_at, created_at. Unique (event_id, app_id). Partial index (app_id, next_try_at) where state is `waiting` or `sending`. Index (app_id, state, accepted_at) |
 | `attempts` | id, delivery_id, number, kind (`first`, `retry`, `probe`, `resend`), started_at, finished_at, duration_ms, status, result (`accepted`, `slow_down`, `turned_down`, `refusing`, `trouble`, `unknown`), error, response_start (`bytea`, 2 KB) |
 | `alerts` | id, workspace_id, app_id, source_id, kind (`held`, `refusing`, `turned_down`, `overdue`, `signatures`, `too_large`), last_status, opened_at, closed_at, open_sent_at (the latest one), close_sent_at, told_count, next_send_at, send_error, first_failed_at. Partial unique index: one open per app and kind, and per source and kind |
 | `inbox_messages` | id, workspace_id, text, received_at. The practice inbox |
@@ -470,6 +474,7 @@ App and message addresses are set only by the operator and must be `https`. Prac
 | `GET /api/w/:ws/events?app&state&q&before`, `GET .../events/:id` | List and event page |
 | `POST /api/w/:ws/deliveries/:id/send-again` | Body `{ lastTriedAt }`. Does nothing if that has moved on, or while sending |
 | `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Returns the number |
+| `POST /api/w/:ws/deliveries/:id/dismiss`, `POST /api/w/:ws/apps/:id/dismiss-all` | "I've handled this", and the same for everything the app turned down. The second takes the version of the list she saw. Both return the number |
 | `POST /api/w/:ws/apps/:id/try-now` | Clears `resume_after`; probe or due now |
 | `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
 | `POST /practice/app/:id`, `POST /practice/inbox/:ws` | The practice apps and inbox |
@@ -510,6 +515,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 21. An open alert sends again when its count has doubled and an hour has passed, not sooner, and not for ordinary traffic. 401, 401, 503 keeps the alert open and says what the app answers now.
 22. A message first tried an hour after its alert opened still gets its hour of tries. The end of "overdue" mentions what was turned down.
 23. A 409 after a timeout is tried again, at most 3 times, without holding the lane. Any other 409 needs her at once.
+24. Dismissing works on what needs her or waits, never on what is being sent, also when a worker claims it at the same moment. It clears the headline, counts, alerts and follow-up line, keeps every try, and "Send again" undoes it.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

@@ -50,6 +50,17 @@
   margin-top: 0.75rem;
 }
 
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+
+.ask p {
+  flex-basis: 100%;
+  max-width: 38rem;
+}
+
 .message {
   margin-top: auto;
 }

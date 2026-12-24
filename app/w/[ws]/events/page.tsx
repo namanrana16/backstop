@@ -31,6 +31,7 @@ const STATES = [
   ['open', 'On the way'],
   ['needs_you', 'Needs you'],
   ['accepted', 'Accepted'],
+  ['dismissed', 'Handled by you'],
   ['extra_failed', 'Failed extra copies'],
 ] as const;
 
@@ -78,8 +79,9 @@ function Events() {
         <Search value={filter.q} onChange={(q) => change({ q })} />
         <fieldset className={styles.states}>
           <legend className="visuallyHidden">State</legend>
-          {/* Rare, so it only takes up space when there are some. */}
-          {STATES.filter(([value]) => value !== 'extra_failed' || filter.state === value || now?.apps.some((app) => app.extraFailed)).map(([value, label]) => (
+          {/* The last two are rare, so they only take up space when there are some. */}
+          {STATES.filter(([value]) => filter.state === value || (value === 'extra_failed' ? now?.apps.some((app) => app.extraFailed)
+            : value === 'dismissed' ? now?.apps.some((app) => app.dismissed) : true)).map(([value, label]) => (
             <label key={label}>
               <input type="radio" name="state" checked={filter.state === value} onChange={() => change({ state: value })} />
               <span>{label}</span>

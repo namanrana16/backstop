@@ -6,7 +6,7 @@ const ATTEMPTS_SHOWN = 100;
 
 export interface EventFilter {
   app?: string;
-  state?: 'open' | 'needs_you' | 'accepted' | 'extra_failed';
+  state?: 'open' | 'needs_you' | 'accepted' | 'extra_failed' | 'dismissed';
   search?: string;
   /** The last event of the previous page. */
   before?: string;
@@ -30,6 +30,7 @@ export async function listEvents(pool: pg.Pool, workspaceId: string, filter: Eve
            or ($5 = 'open' and d.state in ('waiting', 'sending'))
            or ($5 = 'needs_you' and d.accepted_at is null and d.state = 'needs_you')
            or ($5 = 'accepted' and d.accepted_at is not null)
+           or ($5 = 'dismissed' and d.state = 'dismissed')
            or ($5 = 'extra_failed' and d.accepted_at is not null and d.state = 'needs_you'))))
        and ($6::uuid is null or (e.received_at, e.id) < (select received_at, id from events where id = $6 and workspace_id = $1))
      order by e.received_at desc, e.id desc limit $7`,
@@ -66,7 +67,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
   const event = rows[0];
   if (!event) return undefined;
   const { rows: deliveries } = await pool.query(
-    `select d.id, d.state, d.accepted_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at,
+    `select d.id, d.state, d.accepted_at, d.dismissed_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at,
             case when d.state <> 'waiting' then null when a.held_at is not null then greatest(a.next_probe_at, a.resume_after)
                  else greatest(d.next_try_at, a.resume_after) end as next_try
      from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at, a.id`,
@@ -93,6 +94,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
       state: delivery.state,
       nextTry: delivery.next_try?.toISOString() ?? null,
       acceptedAt: delivery.accepted_at?.toISOString() ?? null,
+      dismissedAt: delivery.dismissed_at?.toISOString() ?? null,
       lastTriedAt: delivery.last_tried_at,
       held: delivery.held_at !== null,
       tries: attempts.find((attempt: Raw) => attempt.delivery_id === delivery.id)?.tries ?? 0,

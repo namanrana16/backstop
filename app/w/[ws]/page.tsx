@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import { FollowUpList } from '@/components/FollowUpList';
 import { clock, request, useAction } from '@/components/live';
@@ -87,11 +87,7 @@ function AppAction({ kind, app, act, primary }: { kind: AlertView['kind']; app: 
   const { now } = useStore();
   if (!now || workerPaused(now)) return null;
   if (kind === 'turned_down' && app.needsYou > 0) {
-    return (
-      <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`, { version: app.rejectionVersion })}>
-        {app.needsYou === 1 ? 'Send it again' : `Send all ${app.needsYou} again`}
-      </Button>
-    );
+    return <TurnedDownActions key={app.id} app={app} act={act} primary={primary} />;
   }
   if ((kind === 'refusing' || kind === 'overdue') && app.open > 0) {
     return (
@@ -101,6 +97,40 @@ function AppAction({ kind, app, act, primary }: { kind: AlertView['kind']; app: 
     );
   }
   return null;
+}
+
+/** Send them all again, or say they are dealt with. The second one asks first, about exactly the list she saw. */
+function TurnedDownActions({ app, act, primary }: { app: AppView; act: Reported; primary?: boolean }) {
+  const [asked, setAsked] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const leave = () => {
+    setAsked(null);
+    // The button is back only after this render.
+    requestAnimationFrame(() => opener.current?.focus());
+  };
+  const version = app.rejectionVersion;
+  const one = app.needsYou === 1;
+  if (asked === version) {
+    return (
+      <div className={styles.ask} role="group" aria-label="Handled?">
+        <p>
+          We&apos;ll stop sending {one ? 'this event' : `these ${app.needsYou} events`} to {app.name} and take {one ? 'it' : 'them'} off your lists. Every try stays on record, and you can still send {one ? 'it' : 'any of them'} again from Events.
+        </p>
+        <Button primary busy={act.busy} onClick={() => act.run(`/apps/${app.id}/dismiss-all`, { version })}>
+          {one ? "Yes, it's handled" : "Yes, they're handled"}
+        </Button>
+        <Button autoFocus onClick={leave}>Not yet</Button>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.ask}>
+      <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`, { version })}>
+        {one ? 'Send it again' : `Send all ${app.needsYou} again`}
+      </Button>
+      <Button ref={opener} busy={act.busy} onClick={() => setAsked(version)}>{one ? "I've handled this" : "I've handled these"}</Button>
+    </div>
+  );
 }
 
 /** Runs an action and says for a few seconds how many events it put back in line. */
@@ -113,8 +143,10 @@ function useReported() {
     return () => clearTimeout(timer);
   }, [report]);
   const action = useAction(async (path: string, body?: unknown) => {
-    const { sent } = await request<{ sent?: number }>(`${api}${path}`, { method: 'POST', body });
-    if (path.endsWith('send-all-again')) setReport(sent ? `${count(sent, 'event')} back in line.` : 'The list changed. Review the latest events before trying again.');
+    const { sent, dismissed } = await request<{ sent?: number; dismissed?: number }>(`${api}${path}`, { method: 'POST', body });
+    const changed = 'The list changed. Review the latest events before trying again.';
+    if (sent !== undefined && path.endsWith('send-all-again')) setReport(sent ? `${count(sent, 'event')} back in line.` : changed);
+    if (dismissed !== undefined) setReport(dismissed ? `${count(dismissed, 'event')} marked as handled.` : changed);
     await refresh();
   });
   return { ...action, report };

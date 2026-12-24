@@ -11,7 +11,7 @@ function render(paused: boolean, changes: Partial<AppView> = {}) {
   const app: AppView = {
     id: 'orders', name: 'Orders', colour: 'canary', customersNotice: true, practiceMode: null, heldSince: null,
     open: 3, sending: 0, needsYou: 1, lastStatus: 503, oldestOpen: at, nextTry: at, lastHold: null, acceptedLate: 0,
-    rateLimited: false, extraFailed: 0, rejectionVersion: '', ...changes,
+    rateLimited: false, extraFailed: 0, dismissed: 0, rejectionVersion: '', ...changes,
   };
   return renderToStaticMarkup(createElement(AppCopies, { apps: [app], at, paused }));
 }
@@ -34,4 +34,10 @@ test('a failed extra copy is separate from the original acceptance', () => {
   expect(html).toContain('1 extra copy');
   expect(html).toContain('app=orders&amp;state=extra_failed');
   expect(html).not.toMatch(/Has everything|Turned down 1 event/);
+});
+
+test('an app whose events she handled herself is not marked as having them', () => {
+  const html = render(false, { open: 0, needsYou: 0, dismissed: 1, lastStatus: 422 });
+  expect(html).toContain('Nothing waiting or turned down.');
+  expect(html).not.toMatch(/Has everything|<svg/);
 });

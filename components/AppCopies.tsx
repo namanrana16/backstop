@@ -88,5 +88,7 @@ function State({ app, at, paused }: Lane) {
     );
   }
   if (app.needsYou > 0 || app.extraFailed > 0) return null;
+  // It may never have taken them, so no mark that says "accepted".
+  if (app.dismissed > 0) return <p>Nothing waiting or turned down.</p>;
   return app.lastStatus === null ? <p>Ready. Nothing sent to it yet.</p> : <Mark state="accepted">Has everything</Mark>;
 }

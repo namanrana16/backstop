@@ -22,6 +22,10 @@
   color: var(--waiting);
 }
 
+.dismissed {
+  color: var(--quiet);
+}
+
 .needs_you {
   color: var(--needs-you);
 }

@@ -1,6 +1,7 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, Ref } from 'react';
 
 interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> {
+  ref?: Ref<HTMLButtonElement>;
   primary?: boolean;
   /** Something is under way. The button keeps the keyboard focus, which `disabled` would drop. */
   busy?: boolean;

@@ -16,6 +16,8 @@ export interface AppView {
   needsYou: number;
   rejectionVersion: string;
   extraFailed: number;
+  /** Events she said she handled herself. */
+  dismissed: number;
   rateLimited: boolean;
   oldestOpen: string | null;
   nextTry: string | null;
@@ -67,6 +69,8 @@ export interface NowView {
   followUp: FollowUp;
   events: number;
   eventsToday: number;
+  /** Of those, the ones she handled herself for some app. */
+  dismissedToday: number;
   /** Events that arrived before there was any app to send them to. */
   unsent: number;
   inbox: { id: string; text: string; receivedAt: string }[];
@@ -103,6 +107,7 @@ export interface DeliveryView {
   state: DeliveryState;
   nextTry: string | null;
   acceptedAt: string | null;
+  dismissedAt: string | null;
   lastTriedAt: string | null;
   held: boolean;
   /** The latest ones. `tries` counts them all. */

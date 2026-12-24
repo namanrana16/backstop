@@ -23,6 +23,8 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     pool.query(
       `select now() as at, (select seen_at from worker_status) as worker,
               count(*)::int as events, count(*) filter (where received_at > now() - interval '24 hours')::int as today,
+              count(*) filter (where received_at > now() - interval '24 hours'
+                and exists (select 1 from deliveries d where d.event_id = events.id and d.state = 'dismissed'))::int as dismissed_today,
               count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent
        from events where workspace_id = $1`,
       [workspace.id],
@@ -32,7 +34,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     followUp(pool, workspace.id),
     pool.query(`select id, text, received_at from inbox_messages where workspace_id = $1 order by received_at desc limit 20`, [workspace.id]),
   ]);
-  const { at, worker, events, today, unsent } = totals.rows[0];
+  const { at, worker, events, today, dismissed_today: dismissedToday, unsent } = totals.rows[0];
   return {
     at: at.toISOString(),
     name: workspace.name,
@@ -43,6 +45,7 @@ export async function readNow(pool: pg.Pool, workspace: Workspace): Promise<NowV
     followUp: people,
     events,
     eventsToday: today,
+    dismissedToday,
     unsent,
     inbox: inbox.rows.map((row) => ({ id: row.id, text: row.text, receivedAt: row.received_at.toISOString() })),
   };
@@ -53,7 +56,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     `select a.id, a.name, a.colour, a.customers_notice, a.held_at, a.last_status, a.rejection_version,
             coalesce(a.resume_after > now(), false) as rate_limited,
             case when a.practice_mode is null then null when a.practice_until > now() then a.practice_mode else 'working' end as mode,
-            open.count as open, open.sending, open.oldest, settled.needs_you, settled.extra_failed, settled.late,
+            open.count as open, open.sending, open.oldest, settled.needs_you, settled.extra_failed, settled.dismissed, settled.late,
             greatest(case when a.held_at is not null then a.next_probe_at else open.next_try end, a.resume_after) as next_try,
             hold.opened_at as hold_from, hold.closed_at as hold_to
      from apps a
@@ -64,6 +67,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
      cross join lateral (
        select (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is null)::int as needs_you,
               (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is not null)::int as extra_failed,
+              (select count(*) from deliveries where app_id = a.id and state = 'dismissed')::int as dismissed,
               (select count(*) from deliveries where app_id = a.id and delayed
                  and accepted_at > now() - interval '24 hours')::int as late) settled
      left join lateral (
@@ -84,6 +88,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     sending: row.sending,
     needsYou: row.needs_you,
     extraFailed: row.extra_failed,
+    dismissed: row.dismissed,
     rejectionVersion: row.rejection_version,
     rateLimited: row.rate_limited,
     oldestOpen: row.oldest?.toISOString() ?? null,

@@ -194,15 +194,21 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   return {
     tone: 'calm',
     text: 'All quiet.',
-    detail: view.eventsToday
-      ? `${count(view.eventsToday, 'event')} in the last 24 hours, all accepted.`
-      : 'No events in the last 24 hours. Everything before that was accepted.',
+    detail: quietDetail(view),
   };
 }
 
 export const heldText = (app: AppView) => `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`;
 export const heldDetail = (app: AppView, at: string) =>
   `${count(app.open, 'event')} ${app.open === 1 ? 'is' : 'are'} safe here and will go out when it's back. You don't need to do anything. ${nextTryText(app, at)}`;
+
+function quietDetail({ eventsToday, dismissedToday }: NowView): string {
+  if (!eventsToday) return 'No events in the last 24 hours. Nothing is waiting or needs you.';
+  const events = `${count(eventsToday, 'event')} in the last 24 hours`;
+  if (!dismissedToday) return `${events}, all accepted.`;
+  if (dismissedToday === eventsToday) return `${events}. You handled ${eventsToday === 1 ? 'it' : 'them'} yourself.`;
+  return `${events}. You handled ${dismissedToday.toLocaleString('en')} yourself, and the rest were accepted.`;
+}
 
 /** Apps on hold that neither the sentence nor a card mentions, because something else comes first. */
 export function alsoHeld(view: NowView, sentence: Sentence): AppView[] {

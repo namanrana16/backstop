@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/components/Button';
 import { clock, request, requestText, retryOptions, useAction, useLive } from '@/components/live';
@@ -81,16 +81,31 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
   const { api, now } = useStore();
   const paused = now && workerPaused(now);
   const resendDisabled = !now || paused;
-  const [askingFor, setAskingFor] = useState<string | null>(null);
-  const asking = askingFor !== null && askingFor === delivery.lastTriedAt;
+  // A question is about what she saw. If the delivery moves on, it goes away.
+  const seen = `${delivery.state} ${delivery.lastTriedAt}`;
+  const [question, setQuestion] = useState<{ about: 'send' | 'dismiss'; seen: string } | null>(null);
+  const asking = question?.seen === seen ? question.about : null;
+  const openers = { send: useRef<HTMLButtonElement>(null), dismiss: useRef<HTMLButtonElement>(null) };
+  const leave = (about: 'send' | 'dismiss') => {
+    setQuestion(null);
+    // The button is back only after this render.
+    requestAnimationFrame(() => openers[about].current?.focus());
+  };
   const send = useAction(async (confirmed: boolean) => {
-    setAskingFor(null);
+    setQuestion(null);
     const body = { lastTriedAt: delivery.lastTriedAt, ...(confirmed && { confirmDuplicate: true }) };
     const { sent } = await request<{ sent: number }>(`${api}/deliveries/${delivery.id}/send-again`, { method: 'POST', body });
     await refresh();
     if (!sent) throw new Error('This delivery changed. Check the latest try before sending again.');
   });
-  const canResend = delivery.state === 'accepted' || delivery.state === 'needs_you';
+  const dismiss = useAction(async () => {
+    setQuestion(null);
+    const { dismissed } = await request<{ dismissed: number }>(`${api}/deliveries/${delivery.id}/dismiss`, { method: 'POST' });
+    await refresh();
+    if (!dismissed) throw new Error('It is being sent right now, or it was settled. Check the latest try.');
+  });
+  const canResend = delivery.state === 'accepted' || delivery.state === 'needs_you' || delivery.state === 'dismissed';
+  const canDismiss = delivery.state === 'needs_you' || delivery.state === 'waiting';
   return (
     <section className={styles.copy} data-colour={delivery.colour} aria-label={delivery.app}>
       <div className={styles.copyHead}>
@@ -98,6 +113,7 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
         {delivery.acceptedAt ? <Stamp>Accepted {clock(delivery.acceptedAt)}</Stamp> : <Mark state={delivery.state} />}
       </div>
       {delivery.acceptedAt && <ExtraCopy state={delivery.state} />}
+      {delivery.state === 'dismissed' && delivery.dismissedAt && <p>You said you handled this at {clock(delivery.dismissedAt)}, so we stopped sending it.</p>}
       {delivery.state === 'waiting' && (
         <p>
           {paused ? 'Queued until the worker returns.' : delivery.held
@@ -107,26 +123,44 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
       )}
       <Timeline eventId={eventId} delivery={delivery} />
       {canResend && paused && <p>Sending again is paused until the worker returns.</p>}
-      {delivery.state === 'needs_you' && !delivery.acceptedAt && (
-        <Button primary disabled={resendDisabled} busy={send.busy} onClick={() => send.run(false)}>
-          {send.busy ? 'Queuing' : 'Send it again'}
-        </Button>
+      {!asking && (canResend || canDismiss) && (
+        <div className={styles.ask}>
+          {canResend && (
+            <Button
+              ref={openers.send} primary={delivery.state === 'needs_you' && !delivery.acceptedAt} disabled={resendDisabled} busy={send.busy}
+              onClick={() => (delivery.acceptedAt ? setQuestion({ about: 'send', seen }) : send.run(false))}
+            >
+              {send.busy ? 'Queuing' : 'Send again'}
+            </Button>
+          )}
+          {canDismiss && (
+            <Button ref={openers.dismiss} busy={dismiss.busy} onClick={() => setQuestion({ about: 'dismiss', seen })}>
+              {dismiss.busy ? 'Saving' : delivery.acceptedAt ? 'Forget the extra copy' : "I've handled this"}
+            </Button>
+          )}
+        </div>
       )}
-      {canResend && delivery.acceptedAt && !asking && (
-        <Button disabled={resendDisabled} busy={send.busy} onClick={() => setAskingFor(delivery.lastTriedAt)}>
-          {send.busy ? 'Queuing' : 'Send again'}
-        </Button>
+      {asking === 'dismiss' && (
+        <div className={styles.ask} role="group" aria-label="Handled?">
+          <p>
+            {delivery.acceptedAt
+              ? `We'll stop sending the extra copy. ${delivery.app} keeps the one it accepted.`
+              : `We'll stop sending this to ${delivery.app} and take it off your lists. Every try stays here, and you can still send it again.`}
+          </p>
+          <Button primary busy={dismiss.busy} onClick={dismiss.run}>{delivery.acceptedAt ? 'Forget it' : "Yes, it's handled"}</Button>
+          <Button autoFocus onClick={() => leave('dismiss')}>Not yet</Button>
+        </div>
       )}
-      {canResend && delivery.acceptedAt && asking && (
+      {asking === 'send' && (
         <div className={styles.ask} role="group" aria-label="Send again?">
           <p>{delivery.app} already accepted this. It may act on it twice.</p>
           <Button primary disabled={resendDisabled} busy={send.busy} onClick={() => send.run(true)}>
             Send it anyway
           </Button>
-          <Button autoFocus onClick={() => setAskingFor(null)}>Leave it</Button>
+          <Button autoFocus onClick={() => leave('send')}>Leave it</Button>
         </div>
       )}
-      {send.error && <p role="alert">{send.error}</p>}
+      {(send.error ?? dismiss.error) && <p role="alert">{send.error ?? dismiss.error}</p>}
     </section>
   );
 }
