@@ -1,6 +1,6 @@
 # Final implementation plan
 
-The one plan to follow. It takes GPT Astra's rewrite ([PLAN.astra.md](PLAN.astra.md)) over Claude's first version ([PLAN.claude.md](PLAN.claude.md)), with corrections from testing both. Why each change was taken or not: [review 05](design/reviews/05-astra-plan.md). How the product behaves: [the spec](design/backstop.md). Every item in the brief: REQUIREMENTS.md.
+The one plan to follow. It takes GPT Astra's rewrite ([PLAN.astra.md](PLAN.astra.md)) over Claude's first version ([PLAN.claude.md](PLAN.claude.md)), with corrections from testing both. Why each change was taken or not: [review 05](design/reviews/05-astra-plan.md). How the product behaves: [the spec](design/backstop.md).
 
 | | |
 |---|---|
