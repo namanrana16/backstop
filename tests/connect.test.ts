@@ -14,6 +14,11 @@ test('Connect names every header we send, so nobody has to read our code', () =>
   }, new Date());
   for (const name of Object.keys(sent)) expect(html.toLowerCase()).toContain(`>${name}<`);
   expect(html).toContain('Stripe-Signature');
+  // The signature is on three things. Saying so for each of the others keeps anyone from trusting them.
+  const covered = ['webhook-id', 'webhook-timestamp', 'webhook-signature'];
+  const unsigned = Object.keys(sent).filter((name) => !covered.includes(name));
+  const [, list] = html.split('The signature doesn&#x27;t cover');
+  for (const name of unsigned.filter((name) => name.startsWith('backstop-'))) expect(list).toContain(name);
 });
 
 test('a secret is not on the page until asked for', () => {

@@ -23,6 +23,7 @@ import * as practiceReset from '@/app/api/w/[ws]/practice/reset/route';
 import * as practiceSend from '@/app/api/w/[ws]/practice/send/route';
 import * as setup from '@/app/api/w/[ws]/setup/route';
 import { PayloadPreview } from '@/app/w/[ws]/events/[id]/PayloadPreview';
+import { POST as postToInbox } from '@/app/practice/inbox/[ws]/route';
 import { database } from '@/lib/db';
 import { finish } from '@/lib/engine/lane';
 import { receive } from '@/lib/engine/receive';
@@ -178,6 +179,7 @@ describe("another store's link", () => {
     const samples = sent.length;
     const own = await call(name, theirs.token, theirs);
     expect(own.status).toBe(200);
+    expect(own.headers.get('cache-control')).toBe('no-store');
     if (name.startsWith('GET')) expect(givesAway(own.text, theirs)).not.toEqual([]);
     else expect(sent.length > samples || (await rowsOf(theirs)) !== rows).toBe(true);
     for (const url of sent.slice(samples)) expect(givesAway(url, theirs)).not.toEqual([]);
@@ -189,8 +191,9 @@ test.each(lines)('%s with a link nobody has is 404', async (name) => {
   const before = await rowsOf(theirs);
   // Nearly right is not right, and nothing in a link is a wildcard.
   for (const link of [newToken(), '', '%', '_'.repeat(40), theirs.token.slice(0, 39), `${theirs.token}0`, theirs.token.toUpperCase()]) {
-    const { status, text } = await call(name, link, theirs);
+    const { status, text, headers } = await call(name, link, theirs);
     expect(status, link).toBe(404);
+    expect(headers.get('cache-control')).toBe('no-store');
     expect(JSON.parse(text)).toEqual({ error: "This workspace doesn't exist or was cleared." });
   }
   expect(await rowsOf(theirs)).toBe(before);
@@ -226,6 +229,28 @@ test('nor does the event page draw it as one', () => {
   const html = renderToStaticMarkup(createElement(PayloadPreview, { body: `{"name":"<img src=x onerror=theirs()>"}`, wrap: false }));
   expect(html).toContain('&lt;img');
   expect(html).not.toContain('<img');
+});
+
+describe('a NUL character, which Postgres takes nowhere', () => {
+  test("in a practice inbox's address", async () => {
+    const response = await postToInbox(new Request('http://backstop.test/practice/inbox/x', { method: 'POST', body: '{"text":"hello"}' }), { params: Promise.resolve({ ws: '\0' }) });
+    expect(response.status).toBe(400);
+  });
+
+  test.each(['q', 'app', 'state', 'before'])('in the %s of a search', async (name) => {
+    const store = await busyStore();
+    const response = await events.GET(new Request(`http://backstop.test/api/w/${store.token}/events?${name}=%00`), { params: Promise.resolve({ ws: store.token }) });
+    // The last three are ignored when they can't be read, as any other nonsense there is.
+    expect(response.status).toBe(name === 'q' ? 400 : 200);
+  });
+
+  test('in the workspace link, an id or a version', async () => {
+    const store = await busyStore();
+    expect((await call('GET now', `${store.token}\0`, store)).status).toBe(404);
+    expect((await call('GET events/[id]', store.token, { ...store, event: '\0' })).status).toBe(404);
+    expect((await call('POST apps/[id]/dismiss-all', store.token, { ...store, version: '\0' })).status).toBe(400);
+    expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, lastTriedAt: '\0' })).status).toBe(400);
+  });
 });
 
 test('an error of ours says nothing about how we work', async () => {

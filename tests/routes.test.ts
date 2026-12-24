@@ -64,6 +64,25 @@ describe('POST /in/:token', () => {
 
   test('answers 404 to an address nobody has', async () => {
     expect((await post('nobody', json({}))).status).toBe(404);
+    // Not 503: the sender would try for days.
+    expect((await post('\0', json({}))).status).toBe(404);
+  });
+
+  test.each(['gzip', 'br', 'identity, gzip', 'GZIP'])('answers 415 to a body compressed with %s, and keeps nothing', async (encoding) => {
+    const store = await createStore(pool);
+    const response = await post(store.sources.custom.token, Buffer.from([0x1f, 0x8b, 8]), new Headers({ 'content-encoding': encoding }));
+    expect(response.status).toBe(415);
+    expect((await response.json()).error).toMatch(/uncompressed/);
+    expect(await count(pool, 'events')).toBe(0);
+  });
+
+  test.each(['identity', 'Identity', ''])('takes a body that says it is not compressed (%j)', async (encoding) => {
+    const store = await createStore(pool);
+    expect((await post(store.sources.custom.token, json({}), new Headers({ 'content-encoding': encoding }))).status).toBe(200);
+  });
+
+  test('an unknown address is 404 before anything else is said about the request', async () => {
+    expect((await post('nobody', json({}), new Headers({ 'content-encoding': 'gzip' }))).status).toBe(404);
   });
 
   test.each([['while saving', false], ['at the commit', true]])('answers 503 when the database fails %s, and keeps nothing', async (_, atCommit) => {

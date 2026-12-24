@@ -42,6 +42,7 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     const source = await findSource(pool, request.token);
     if (!source) return refuse(404, 'No source has this address.');
 
+    if (compressed(request.headers)) return refuse(415, 'Send the body uncompressed. Your app gets exactly these bytes, and could not read them.');
     if (request.raw.length > MAX_BODY_BYTES) {
       await countTooLarge(pool, source.id);
       return refuse(413, 'Events can be at most 4 MB.');
@@ -62,9 +63,14 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
   }
 }
 
+/** Stripe, Shopify and GitHub never compress. A script might. */
+const compressed = (headers: Headers) => !['', 'identity'].includes((headers.get('content-encoding') ?? '').trim().toLowerCase());
+
 const refuse = (status: number, error: string): ReceiveAnswer => ({ status, body: { error } });
 
 async function findSource(pool: pg.Pool, token: string): Promise<Source | undefined> {
+  // Postgres would refuse it, and a 503 would have the sender try for days.
+  if (token.includes('\0')) return undefined;
   const { rows } = await pool.query<Source>(
     `select id, workspace_id, kind, secret from sources where token = $1`,
     [token],

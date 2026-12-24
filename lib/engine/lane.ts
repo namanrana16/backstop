@@ -51,6 +51,8 @@ interface App {
   told_to_wait: boolean;
   last_accepted_at: Date | null;
   last_result: Result | null;
+  /** The database's clock, at the same moment as every `now()` here. The worker's own may be wrong. */
+  now: Date;
 }
 
 /** Apps the worker should give a turn now. */
@@ -123,7 +125,7 @@ export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise
       );
       if (app.held) await endHold(db, app.id);
     } else if (result === 'slow_down') {
-      await waitAsAsked(db, app, claimed.deliveryId, slowDownSeconds(answer.retryAfter ?? null, new Date()));
+      await waitAsAsked(db, app, claimed.deliveryId, slowDownSeconds(answer.retryAfter ?? null, app.now));
     } else {
       // A 409 proves the app is up. Before the delivery's own wait, which ending a hold would cut short.
       if (conflict) await db.query('update apps set failures_in_a_row = 0 where id = $1', [app.id]);
@@ -261,7 +263,7 @@ async function lockApp(db: pg.PoolClient, appId: string): Promise<App | undefine
   const { rows } = await db.query<App>(
     `select id, practice_mode is not null as practice, held_at is not null as held, coalesce(extract(epoch from now() - held_at), 0)::float as held_seconds,
             coalesce(next_probe_at <= now(), false) as probe_due, coalesce(resume_after > now(), false) as told_to_wait,
-            last_accepted_at, last_result
+            last_accepted_at, last_result, now() as now
      from apps where id = $1 for no key update`,
     [appId],
   );

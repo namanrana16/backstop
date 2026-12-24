@@ -74,6 +74,16 @@ describe('being told to slow down', () => {
   test('it obeys a date', () => {
     expect(slowDownSeconds(later(90), now)).toBe(90);
   });
+  test.each([['1.5', 2], ['120.5', 121], ['0.2', 1], ['0', 1], [' 30 ', 30]])('it rounds %j up to %i s', (header, seconds) => {
+    expect(slowDownSeconds(header, now)).toBe(seconds);
+  });
+  // JavaScript reads each of these as a date long ago, which would mean 1 s.
+  test.each(['-5', '-1.5', '+5', '1,5', '1.2.3', '5 6', '2001-01-05', 'Mon -5', 'Sun, 5', 'monday 1', 'satisfy 3', 'Tue Mar 10 12:02:00 2026'])('%j is neither seconds nor a date, so 30 s', (header) => {
+    expect(slowDownSeconds(header, now)).toBe(30);
+  });
+  test('the old way HTTP wrote a date is read too', () => {
+    for (const date of ['Tue, 10 Mar 2026 12:01:30 GMT', 'Tuesday, 10-Mar-26 12:01:30 GMT']) expect(slowDownSeconds(date, now)).toBe(90);
+  });
   test('it never waits more than an hour', () => {
     expect(slowDownSeconds('3599', now)).toBe(3599);
     expect(slowDownSeconds('3601', now)).toBe(3600);

@@ -67,10 +67,15 @@ export function probeWaitSeconds(heldSeconds: number): number {
   return 60;
 }
 
+/** "Thu, 24 Dec 2026 00:00:09 GMT", or "Thursday, 24-Dec-26 ..." as it once was. JavaScript alone also takes "-5" for a date, in 2001. */
+const HTTP_DATE = /^[a-z]{3,9}, \d{1,2}[ -][a-z]{3}[ -](\d{4}|\d\d) \d\d:\d\d:\d\d (GMT|UTC|[+-]\d{4})$/i;
+
 /** Reads `Retry-After`, which may be seconds or a date. */
 export function slowDownSeconds(retryAfter: string | null, now: Date): number {
   const text = retryAfter?.trim() ?? '';
-  const seconds = /^\d+$/.test(text) ? Number(text) : (Date.parse(text) - now.getTime()) / 1000;
+  let seconds = NaN;
+  if (/^\d+(\.\d+)?$/.test(text)) seconds = Number(text);
+  else if (HTTP_DATE.test(text)) seconds = (Date.parse(text) - now.getTime()) / 1000;
   if (Number.isNaN(seconds)) return DEFAULT_SLOW_DOWN;
   return Math.min(LONGEST_SLOW_DOWN, Math.max(1, Math.ceil(seconds)));
 }

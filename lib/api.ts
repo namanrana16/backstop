@@ -16,21 +16,31 @@ export class Problem extends Error {
 type Params = Record<string, string>;
 type Handler = (context: { request: Request; workspace: Workspace; params: Params }) => Promise<unknown>;
 
-/** Wraps a route under /api/w/[ws]: finds the workspace, answers in JSON, never leaks an error. */
+/** What Postgres says to a NUL character, which it takes in no text. Only a hand-made request has one. */
+const NUL_REFUSED = '22021';
+
+/** Wraps a route under /api/w/[ws]: finds the workspace, answers in JSON, never leaks an error, is never cached. */
 export function route(handler: Handler) {
   return async (request: Request, { params }: { params: Promise<Params> }): Promise<Response> => {
-    try {
-      const resolved = await params;
-      const workspace = await findWorkspace(database(), resolved.ws ?? '');
-      if (!workspace) throw new Problem(404, "This workspace doesn't exist or was cleared.");
-      const result = await handler({ request, workspace, params: resolved });
-      return result instanceof Response ? result : Response.json(result);
-    } catch (error) {
-      if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
-      console.error('Request failed:', error);
-      return Response.json({ error: "Backstop couldn't do that. Try again in a moment." }, { status: 500 });
-    }
+    const response = await answer(handler, request, await params);
+    // Secrets and customers. Nothing may stay behind on a shared computer, or after the link was replaced.
+    response.headers.set('cache-control', 'no-store');
+    return response;
   };
+}
+
+async function answer(handler: Handler, request: Request, params: Params): Promise<Response> {
+  try {
+    const workspace = await findWorkspace(database(), params.ws ?? '');
+    if (!workspace) throw new Problem(404, "This workspace doesn't exist or was cleared.");
+    const result = await handler({ request, workspace, params });
+    return result instanceof Response ? result : Response.json(result);
+  } catch (error) {
+    if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
+    if ((error as { code?: string }).code === NUL_REFUSED) return Response.json({ error: "We can't read that. It has a character that no text has." }, { status: 400 });
+    console.error('Request failed:', error);
+    return Response.json({ error: "Backstop couldn't do that. Try again in a moment." }, { status: 500 });
+  }
 }
 
 export function requireId(value: unknown, what: string): string {

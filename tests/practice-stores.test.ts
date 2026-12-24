@@ -45,6 +45,25 @@ describe('opening practice stores', () => {
     expect(await statuses(times(12, () => press()))).toEqual(times(12, () => 200));
   });
 
+  test('an IPv6 visitor can\'t get more by changing the end of the address', async () => {
+    expect(await statuses(times(10, () => press('2001:db8::1')))).toEqual(times(10, () => 200));
+    expect((await press('2001:db8::2')).status).toBe(429);
+    expect((await press('2001:db8:0:1::2')).status).toBe(200);
+  });
+
+  test('another website can\'t open one behind a visitor\'s back', async () => {
+    const from = (site?: string) => open(new Request('http://backstop.test/api/workspaces', { method: 'POST', headers: site ? { 'sec-fetch-site': site } : {} }));
+    const refused = await from('cross-site');
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).error).toMatch(/Backstop's own page/);
+    expect(await count(pool, 'workspaces')).toBe(0);
+    for (const site of ['same-origin', 'same-site', 'none', undefined]) expect((await from(site)).status).toBe(200);
+  });
+
+  test('its link is not kept in any cache', async () => {
+    expect((await press(RIYA)).headers.get('cache-control')).toBe('no-store');
+  });
+
   test('a flood from many addresses is stopped, and for 10 minutes only', async () => {
     await pool.query(
       `insert into workspaces (token, name, visitor) select 'flood-' || n, 'Practice store', 'visitor-' || n from generate_series(1, $1) n`, [STORES_PER_WINDOW]);
@@ -96,6 +115,28 @@ describe('who a visitor is', () => {
     const { rows } = await pool.query('select visitor from workspaces');
     expect(rows[0].visitor).toBe(visitor(RIYA));
     expect(rows[0].visitor).not.toContain('203');
+  });
+
+  test('one IPv6 network is one visitor, however its addresses are written', () => {
+    const home = visitor('2001:db8::1');
+    for (const same of ['2001:db8::abcd', '2001:DB8:0:0:1:2:3:4', '2001:0db8:0000:0000:ffff:ffff:ffff:ffff', '2001:db8:0:0::', '2001:db8::1%eth0', '2001:db8::1.2.3.4']) {
+      expect(visitor(same), same).toBe(home);
+    }
+    for (const other of ['2001:db8:0:1::1', '2001:db8:1::1', '2001:db9::1', '::1', '1:2:3:4:5:6:7:8']) expect(visitor(other), other).not.toBe(home);
+    expect(visitor('1:2:3:4:5:6:7:8')).toBe(visitor('1:2:3:4::'));
+  });
+
+  test('an IPv4 address is itself, also when it is written as IPv6', () => {
+    expect(visitor('::ffff:1.2.3.4')).toBe(visitor('1.2.3.4'));
+    expect(visitor('::ffff:102:304')).toBe(visitor('1.2.3.4'));
+    expect(visitor('0:0:0:0:0:FFFF:1.2.3.4')).toBe(visitor('1.2.3.4'));
+    expect(visitor('::ffff:1.2.3.4')).not.toBe(visitor('::ffff:5.6.7.8'));
+    expect(visitor('1.2.3.4')).not.toBe(visitor('1.2.3.5'));
+  });
+
+  test('something that is no address at all still counts as someone', () => {
+    expect(visitor('unknown')).toBe(visitor('unknown'));
+    expect(visitor('unknown')).not.toBe(visitor('2001:db8::zz'));
   });
 
   test('a list starts with the visitor, and no address is nobody', () => {

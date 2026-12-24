@@ -4,7 +4,7 @@ import { database } from '@/lib/db';
 export async function POST(request: Request, { params }: { params: Promise<{ ws: string }> }) {
   const { ws } = await params;
   const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
-  if (typeof body?.text !== 'string') return Response.json({ error: 'Expected { text }.' }, { status: 400 });
+  if (typeof body?.text !== 'string' || ws.includes('\0')) return Response.json({ error: 'Expected { text }.' }, { status: 400 });
   const { rowCount } = await database().query(
     `insert into inbox_messages (workspace_id, text) select id, $2 from workspaces where token = $1 and practice`,
     [ws, body.text.replaceAll('\0', '').slice(0, 1_000)],

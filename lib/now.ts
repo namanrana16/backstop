@@ -12,6 +12,7 @@ export interface Workspace {
 }
 
 export async function findWorkspace(pool: pg.Pool, token: string): Promise<Workspace | undefined> {
+  if (token.includes('\0')) return undefined;
   const { rows } = await pool.query<Workspace>(`select id, token, name, practice from workspaces where token = $1`, [token]);
   return rows[0];
 }

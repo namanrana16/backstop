@@ -86,7 +86,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 | Limit | What you see |
 |---|---|
 | 5,000 events or 5 MB a store | "This practice store is full." Press "Start over" |
-| 10 stores in 24 hours from one internet connection | A message to go back to one of yours. People in the same office share the 10 |
+| 10 stores in 24 hours from one internet connection (one IPv4 address, or one IPv6 /64) | A message to go back to one of yours. People in the same office share the 10 |
 | 100 stores in 10 minutes, from everyone | A message to try again in a few minutes |
 | 50 MB in all the stores opened from one connection | New events there are refused until you press "Start over" in one of them |
 | 300 MB in all practice stores together | New practice events are refused until space is freed |
@@ -97,6 +97,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 **What it can't know or do**
 
 - Backstop can only account for events that reached it. Fetching missed ones from Stripe, Shopify and GitHub is the first thing to build next.
+- **Compressed bodies are refused with 415.** Stripe, Shopify and GitHub never send them. A script of your own might, and has to send the body as it is.
 - Bodies over 4 MB are refused, and Riya is told. Over about 4.5 MB the host refuses them first and we never know. GitHub can send up to 25 MB and doesn't retry.
 - **If an app answered 200 and then lost the orders, each event must be sent again by itself.** Only events an app turned down can be sent again together, up to 1,000 at a time for a stretch of time. Backstop knows the app said yes, not what it lost. [Section 5.6 of the design](docs/design/backstop.md#56-when-an-app-accepted-events-and-then-lost-them) has the way to do it properly: the app says what it is missing, and those go out at a pace it can take.
 - **A new app gets events from then on, not old ones.** `backfill` covers only events that arrived before there was any app.
@@ -107,7 +108,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 - Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
 - An app that takes longer than 10 seconds but does its work anyway will get events again. While it is on hold, one event goes out about once a minute, each waiting one in turn. Answer first, then do the slow part.
-- **Of the sender's own headers only `Content-Type` is passed on**, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. The type is in `backstop-type`, and requests are signed by us. A handler written for the sender needs those two changes. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.
+- **Of the sender's own headers only `Content-Type` is passed on**, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. The type is in `backstop-type`, and requests are signed by us. A handler written for the sender needs those two changes. **Our signature covers the id, the time and the body, not `backstop-type`.** Where the body says what happened, as Stripe's does, read it there. Shopify and GitHub leave it out of the body, so there `backstop-type` is all there is. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.
 
 **Security**
 
@@ -120,14 +121,19 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 - **Adding an app or a sender needs the command line.** If visitors could enter an address, they could make our server call any address on its network. Evaluators can use the practice apps, or send from their own script.
 - **If the worker dies, nobody is told.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. An outside monitor would fix this.
+- **An outage shorter than 30 minutes sends no message**, not even afterwards. It heals by itself, and Now lists the customers it delayed for a week.
+- **If Backstop's own database is down, nothing says so afterwards.** Senders hear 503. Stripe and Shopify try again. GitHub doesn't, so send those again from its list of recent deliveries.
+- One message address that hangs can hold up other workspaces' messages by 10 seconds.
+- An app that is gone for good can't be removed. What waits for it can be marked as handled, one event at a time.
 - If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.
 - In a workspace with thousands of events, search reads them all.
+- Smaller things we know of are in [review 11](docs/design/reviews/11-end-to-end.md), and what became of each in [review 12](docs/design/reviews/12-remediation.md).
 - The hourly cleanup of old practice stores can collide with a delivery to one of them. It then waits another hour.
 
 **Checked, and not checked**
 
-- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 10](docs/design/reviews/10-send-these-again.md).
+- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 12](docs/design/reviews/12-remediation.md).
 - Only on a test machine: a whole day at a made-up store, with an app's server and our worker switched off in turn (all 162 events reached both apps), the database stopped in the middle of traffic (nothing lost), 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
 - Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.
 

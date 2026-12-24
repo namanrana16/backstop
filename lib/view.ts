@@ -50,6 +50,8 @@ export interface Person {
   /** Their other orders, each with its own state. */
   others: { order: string; state: Person['state'] }[];
   state: 'needs_you' | 'trying' | 'accepted';
+  /** Whether any event of theirs that is still open has been answered, or failed, at least once. */
+  tried: boolean;
   status: number | null;
   acceptedAt: string | null;
   app: string;

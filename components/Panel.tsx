@@ -272,6 +272,11 @@ export function SentHeaders() {
           </div>
         ))}
       </dl>
+      <p className="small">
+        The signature doesn&apos;t cover <code>backstop-type</code>, <code>backstop-source</code>, <code>backstop-attempt</code> or{' '}
+        <code>Content-Type</code>. If the body says what happened, as Stripe&apos;s <code>type</code> does, read it there. Shopify and GitHub
+        leave it out of the body, so for those use <code>backstop-type</code>, and only after checking the signature, its time and the id.
+      </p>
     </>
   );
 }

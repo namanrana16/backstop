@@ -7,6 +7,6 @@ export const GET = route(async ({ workspace, params }) => {
   if (!body) throw new Problem(404, 'There is no such event here.');
   // Never as a web page: the content comes from outside.
   return new Response(new Uint8Array(body), {
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600' },
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff' },
   });
 });

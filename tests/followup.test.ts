@@ -47,6 +47,34 @@ test('one person across Stripe and Shopify is one line with one order', async ()
   expect(list.outstanding).toBe(1);
 });
 
+test('someone whose event was never tried is waiting. After a try that failed, we are trying again', async () => {
+  const store = await createStore(pool);
+  await pool.query('update apps set held_at = now(), next_probe_at = now() where id = $1', [store.orders]);
+  await arrive(store, 'payment');
+  const person = async () => (await followUp(pool, store.workspaceId)).people[0]!;
+  expect(await person()).toMatchObject({ state: 'trying', tried: false });
+  expect(asText([await person()])).toMatch(/\twaiting$/);
+
+  const [claimed] = await claim(pool, store.orders);
+  expect(await person()).toMatchObject({ tried: false });
+  await finish(pool, claimed!, { status: null, error: 'No answer', durationMs: 5 });
+  expect(await person()).toMatchObject({ state: 'trying', tried: true });
+  expect(asText([await person()])).toMatch(/\tstill trying$/);
+
+  // An app that said "later" has been asked, too.
+  await pool.query('update deliveries set last_failed_at = null, last_status = 429');
+  expect(await person()).toMatchObject({ tried: true });
+  // An event that is settled says nothing about the one that waits.
+  await pool.query(`update deliveries set state = 'accepted', accepted_at = now() + interval '2 minutes', last_status = 200`);
+  await arrive(store, 'payment', KAVYA, 1044);
+  expect(await person()).toMatchObject({ state: 'trying', tried: false });
+  await pool.query(`update deliveries set state = 'waiting', accepted_at = null where last_status = 200`);
+
+  // One tried and one new event of the same person: we are trying.
+  await arrive(store, 'payment', KAVYA, 1043);
+  expect(await person()).toMatchObject({ tried: true });
+});
+
 test('a person shows the worst state of their events', async () => {
   const store = await createStore(pool);
   await arrive(store, 'payment');
@@ -227,7 +255,7 @@ test('another store never shows up', async () => {
   expect((await followUp(pool, randomUUID())).people).toEqual([]);
 });
 
-const person = { key: 'a', email: 'a@example.com', name: '=HYPERLINK("x")', orders: ['#1', '#2'], others: [], status: 422, acceptedAt: null, app: 'Orders app', events: 1 };
+const person = { key: 'a', email: 'a@example.com', name: '=HYPERLINK("x")', orders: ['#1', '#2'], others: [], tried: true, status: 422, acceptedAt: null, app: 'Orders app', events: 1 };
 
 test('the copied text has late customers too, with the time their event was accepted', () => {
   const late = { ...person, name: 'Mira Rao', state: 'accepted' as const, acceptedAt: '2026-12-23T21:04:00Z' };

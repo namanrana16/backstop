@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import { openPool } from '@/lib/db';
 import { appsWithWork, claim, finish, sendAgain, sendAllAgain, tryNow } from '@/lib/engine/lane';
 import {
@@ -494,6 +494,40 @@ describe('during a hold', () => {
 });
 
 describe('slowing down', () => {
+  test('waiting for the lane does not make it resume early', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const claimed = await claim(pool, store.orders);
+    const date = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000);
+    const holder = await pool.connect();
+    await holder.query('begin');
+    await holder.query('update apps set failures_in_a_row = 0 where id = $1', [store.orders]);
+    const answering = answer(pool, claimed, 429, date.toUTCString());
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await holder.query('commit');
+    holder.release();
+    await answering;
+    const early = date.getTime() - (await appRow(pool, store.orders)).resume_after.getTime();
+    expect(early).toBeLessThanOrEqual(0);
+    expect(early).toBeGreaterThan(-1_100);
+  });
+
+  test.each([['an hour fast', 3600], ['an hour slow', -3600]])("a date is compared with the database's clock, when ours is %s", async (_, wrongBy) => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const claimed = await claim(pool, store.orders);
+    const inTenMinutes = new Date(Date.now() + 600_000).toUTCString();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + wrongBy * 1000 });
+    try {
+      await answer(pool, claimed, 429, inTenMinutes);
+    } finally {
+      vi.useRealTimers();
+    }
+    const ahead = await secondsAhead(pool, 'apps', 'resume_after', store.orders);
+    expect(ahead).toBeGreaterThan(590);
+    expect(ahead).toBeLessThan(602);
+  });
+
   test('a 429 stops the queue at the 5 already sent until Retry-After has passed', async () => {
     const store = await createStore(pool);
     await sendEvents(pool, store, 12);

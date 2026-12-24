@@ -8,7 +8,7 @@ vi.mock('@/components/Shell', () => ({ useStore: () => ({ token: 'store', api: '
 
 const apps = [{ id: 'orders', name: 'Orders app', customersNotice: true }] as AppView[];
 const person = (changes: Partial<Person>): Person => ({
-  key: 'k', email: 'kavya.shah@example.com', name: 'Kavya Shah', orders: ['#1042'], others: [], state: 'needs_you', status: 422, acceptedAt: null, app: 'Orders app', events: 1, ...changes,
+  key: 'k', email: 'kavya.shah@example.com', name: 'Kavya Shah', orders: ['#1042'], others: [], state: 'needs_you', status: 422, tried: true, acceptedAt: null, app: 'Orders app', events: 1, ...changes,
 });
 const render = (followUp: Partial<FollowUp>) =>
   renderToStaticMarkup(createElement(FollowUpList, { apps, followUp: { people: [], outstanding: 0, late: 0, unnamed: 0, ...followUp } }));
@@ -18,6 +18,13 @@ test('with nobody on it there is no table and nothing to copy, but it says what 
   expect(html).toContain('No customer to follow up');
   expect(html).not.toMatch(/<table|<button/);
   expect(html).toContain('Stripe payments and checkouts, and Shopify orders');
+});
+
+test('"Trying again" only once something was tried', () => {
+  expect(render({ people: [person({ state: 'trying', tried: true })], outstanding: 1 })).toContain('Trying again');
+  const html = render({ people: [person({ state: 'trying', tried: false })], outstanding: 1 });
+  expect(html).toContain('<span>Waiting</span>');
+  expect(html).not.toContain('Trying again');
 });
 
 test('late customers can be copied when nobody is outstanding', () => {

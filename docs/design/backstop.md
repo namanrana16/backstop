@@ -130,7 +130,7 @@ Senders choose what is in an event, so no content may break a page. The payload 
 
 ## 5. When an app misbehaves
 
-The heart of the product. All numbers live in `lib/engine/policy.ts` as pure functions.
+The heart of the product. Every number that decides when a delivery is tried or a lane is held lives in `lib/engine/policy.ts`, as pure functions. Others, such as how often a page refreshes, stay where they are used.
 
 **The idea: an app that is down is never the event's fault.** We only stop trying when the app itself has read an event and turned it down.
 
@@ -139,7 +139,7 @@ The heart of the product. All numbers live in `lib/engine/policy.ts` as pure fun
 | Result | Answer from the app | What we do |
 |---|---|---|
 | **Accepted** | 2xx within 10 s | Done |
-| **Slow down** | 429 | The whole lane waits for `Retry-After` (seconds or a date), or 30 s without one, at most 1 hour. Not a failure |
+| **Slow down** | 429 | The whole lane waits for `Retry-After` (seconds, rounded up, or a date, compared with the database's clock), at most 1 hour. 30 s without one, or with one we can't read. Not a failure |
 | **Turned down** | 400, 409, 413, 415, 422 and any other 4xx not named here | "Needs you" at once. Trying the same thing again won't help. The app is up |
 | **Refusing** | 401, 402, 403, 404, 405, 410, 421, any 3xx | The app or its address is set up wrong, or a host is answering in its place. Keep the event and keep trying |
 | **Trouble** | 5xx, 408, 423, 425, 499, timeout, connection, DNS or TLS failure | Keep trying |
@@ -295,7 +295,7 @@ create table replay_items (
 Customers Riya may need to write to.
 
 - **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her and wasn't dismissed, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 7 days that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
-- **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Needs you, 422", "Trying again in 8 s", or "Accepted at 08:41".
+- **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Turned down, 422", "Trying again", "Waiting" if nothing was tried yet, or "Accepted 08:41".
 - The order numbers beside it are the ones in that state. Another order of theirs has its own: "#4279 turned down, 422", and below it "#5756 accepted late". Those still outstanding come first. The heading counts them: "2 customers are still waiting. For 9 more, Orders app accepted the event late." It doesn't say "need help", because during a short outage Riya is told to do nothing.
 - **No email in the event?** Then the line shows what there is: the name, the order number, and "No email in the event". Those with the same order number from the same sender share a line. We don't match them to a person with an email by order number, because two senders can both have an order 1042.
 - We read customers from Stripe payments and checkouts and from Shopify orders, and the page says so.
@@ -430,6 +430,12 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 6. Save in one call to the database function `save_event`, so that its locks never wait for the network (100 events at once, 40 ms away: 24 refused before, none after). It locks the workspace, then does this: insert the event; if it already exists, add 1 to `repeat_count`; if it is new, insert one delivery for each of the workspace's apps (`delayed` if that app is held), add to the workspace's totals, and set the source's `last_good_at` and `bad_signatures` 0.
 7. After it commits answer 200 with `{ id, repeat }`. The function gives up on its own work if it took over 3 s, so a timeout means nothing was saved. Any database error: 503.
 
+A compressed body (`Content-Encoding`) is refused with 415, whoever sends it. Stripe, Shopify and GitHub never compress. We pass on the bytes as they came and not that header, so an app would get something it can't read.
+
+A NUL character in an address or a search is refused as unknown. Postgres can't look for one, and 503 would make a sender try for days.
+
+A practice store is opened only from our own page. A browser says where a request comes from (`Sec-Fetch-Site`), so another website can't use up a visitor's stores behind their back.
+
 Keep only useful headers: content type, user agent, and the sender's own. Never cookies or authorization.
 
 **Practice stores are for strangers, and run on free hosting, so each limit below exists to keep one visitor from spoiling it for the next.** An operator's workspace has none of them and is never deleted.
@@ -444,7 +450,7 @@ Keep only useful headers: content type, user agent, and the sender's own. Never 
 
 What counts is everything of the sender's that we store: body, headers, id, type and customer. A sender chooses all of them.
 
-A visitor is the address in `x-forwarded-for`, which Vercel sets itself so that it can't be made up. We keep only a hash of it, keyed with `VISITOR_SALT`. Without the key an address could be found by trying all of them. If the salt isn't set, each copy of the site makes up its own, so the limit is looser but still holds no address. With no such header, as on your own computer, only the other limits apply. People behind one office connection share an address, and so share the 10.
+A visitor is the address in `x-forwarded-for`, which Vercel sets itself so that it can't be made up. Of an IPv6 address only the first half counts: a home or a server gets a whole /64, so one machine could otherwise be a new visitor with every request. An IPv4 address written as IPv6 is still that IPv4 address. We keep only a hash of it, keyed with `VISITOR_SALT`. Without the key an address could be found by trying all of them. If the salt isn't set, each copy of the site makes up its own, so the limit is looser but still holds no address. With no such header, as on your own computer, only the other limits apply. People behind one office connection share an address, and so share the 10.
 
 | Sender | Header | Check |
 |---|---|---|
@@ -546,11 +552,13 @@ The original body, byte for byte, with the original content type, signed by the 
 | `webhook-id` | The event's id. The same on every try, for ever. **Ignore ids you have already processed** |
 | `webhook-timestamp` | Seconds since 1970, fresh each try |
 | `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`. The key is the base64 part of the app's `whsec_` secret |
-| `backstop-source`, `backstop-type`, `backstop-attempt` | For example `stripe`, `payment_intent.succeeded`, `3` |
+| `backstop-source`, `backstop-type`, `backstop-attempt` | For example `stripe`, `payment_intent.succeeded`, `3`. **Not covered by the signature** |
+
+The Standard Webhooks signature covers the id, the time and the body, and nothing else. So where the body says what happened, as Stripe's does, an app should read it there. Shopify and GitHub say it only in a header, so for those `backstop-type` is all there is. Someone who changes it needs a genuine request less than 5 minutes old whose id the app hasn't seen, and that is what checking the time and the id is for.
 
 We sign afresh because Stripe's library rejects signatures over 5 minutes old, so passing on the original would make every late delivery fail.
 
-Of the sender's own headers only `Content-Type` is passed on, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. A handler written for the sender needs two changes: check our signature, and read the type from `backstop-type`. The Connect panel lists every header above, and a test keeps that list the same as what is sent.
+Of the sender's own headers only `Content-Type` is passed on, not `Stripe-Signature`, `X-Shopify-Topic` or `X-GitHub-Event`. A handler written for the sender needs two changes: check our signature, and read the type from the body or `backstop-type`. The Connect panel lists every header above, and a test keeps that list the same as what is sent.
 
 The practice app checks signatures the way a real one should, because people will copy it: a constant-time comparison of equal lengths, over the raw bytes, nothing older or newer than 5 minutes, and nothing at all while its secret is missing or too short.
 
@@ -567,6 +575,7 @@ The workspace link is the only key, so it must not leak, and content from sender
 | `Content-Security-Policy` with a nonce made for each request | Pages | Only our own scripts and styles run. No page can frame ours |
 | `Referrer-Policy: no-referrer` | Everything | A link out of a workspace would otherwise carry its address |
 | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` | Everything | A payload is never taken for a web page. Older browsers don't frame us either |
+| `Cache-Control: no-store` | Every answer under `/api/w/` and a new store's link | They hold secrets and customers. No copy stays behind on a shared computer, or after the link was replaced |
 
 The policy is made in `proxy.ts`, because a nonce has to differ for each request. So every page has to be made on request too, including the one for an address that leads nowhere. On a developer's own computer it also allows eval and inline styles, because the Next.js tools need them. The rest is in `next.config.ts`.
 
@@ -641,6 +650,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 29. An app on hold behind 503 that then answers 402 keeps every event, and takes them all once it is back. 421, 423 and 499 give up on nothing either.
 30. A relapse within the hour is told. An app that goes back and forth sends at most two openings and one all-clear in its first hour, and never an all-clear while it is refusing. Bad signatures followed by 24 quiet hours are never called fixed.
 31. A browser that is offline says so, and `/` typed in a field stays in it.
+32. A /64 is one visitor, two IPv4 addresses are two, however they are written. `Retry-After` of `1.5`, `-5` or nonsense, and a worker whose clock is an hour fast, wait the right time. Nothing under `/api/w/` may be cached. A NUL is never a 500 or a 503.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

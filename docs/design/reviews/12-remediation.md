@@ -45,3 +45,24 @@ Each new test was checked by putting the fault back: 29 faults, 29 caught. 16 we
 | Without colours (Windows high contrast) the edges disappear | **Not changed.** Every app has its name beside it |
 
 The picture on the front page keeps its full sheets: nothing there has a state.
+
+## Slice 4: C2, C3, C4, C5, C7, A10, A11, A13, A16
+
+**C7 differs from what was asked.** Apps can't always read the type from the signed body: Shopify and GitHub send it only in a header. Connect and the README say which is which.
+
+| Finding | Outcome |
+|---|---|
+| A date in `Retry-After` was missed by as long as the answer waited for the lane | Accepted. Both sides now use the same moment |
+| `Mon -5` and the like were still read as old dates | Accepted. Only a full HTTP date is one |
+| "Every number lives in `policy.ts`" wasn't true | Accepted. Narrowed to deliveries and holds, here and in CLAUDE.md |
+| Three faults the tests missed | Accepted. A test for each |
+| An address with a port counts as a new visitor each time | **Not changed.** Vercel sends none |
+| `OPTIONS` and 405 answers have no `Cache-Control` | **Not changed.** They hold nothing |
+
+## Where each finding of review 11 stands
+
+| State | Findings |
+|---|---|
+| Fixed | A1, A2, A3, A10, A11, A13, A16, B1, B2, B3, B4, C1, C2, C3, C4, C5, C7, D1, D2, D3, D4, D5 |
+| Left out on purpose, for PRODUCT.md to defend | A4 (send accepted events again together), A5 (old events for a new app) |
+| Waiting for a decision | A6, A7, A8, A9, A12, A14, A15, A17, B5, B6, B7, B8, B9, B10, C6, C8, D6 |

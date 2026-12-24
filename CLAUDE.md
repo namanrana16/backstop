@@ -31,7 +31,7 @@ A goldfish finding is a claim, not an order. Check it. Record rejected ones with
 - An HTTP 2xx means the app accepted the event. Never write "fulfilled", "processed" or "fixed".
 - Never merge two events because their bodies match. Only a sender's own id can mark a repeat.
 - Every change to a delivery or a lane goes through `lib/engine/lane.ts`, under the app's row lock.
-- Every timing and threshold lives in `lib/engine/policy.ts`.
+- Every timing and threshold for deliveries and holds lives in `lib/engine/policy.ts`.
 - Lanes never share a limit. No `Promise.all` across apps.
 - All times come from the database clock.
 - Never show a number that isn't counted from the database. No fake charts, no buttons that do nothing.

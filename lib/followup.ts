@@ -25,7 +25,8 @@ const LATE = `
               when e.customer_name is not null then 'event ' || e.id end as key,
          e.order_ref, e.received_at,
          case when d.accepted_at is not null then 'accepted' else d.state end as state,
-         d.last_status, d.accepted_at, a.name as app
+         d.last_status, d.accepted_at, a.name as app,
+         d.last_status is not null or d.last_failed_at is not null as tried
   from deliveries d join apps a on a.id = d.app_id join events e on e.id = d.event_id
   where a.workspace_id = $1 and a.customers_notice and (
     (d.accepted_at is null and d.state <> 'dismissed' and (d.state = 'needs_you' or d.delayed or d.queued_at < now() - make_interval(secs => ${LATE_SECONDS})))
@@ -48,6 +49,7 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
                 order by order_ref) filter (where order_ref is not null) as orders,
               case when bool_or(state = 'needs_you') then 'needs_you'
                    when bool_or(state <> 'accepted') then 'trying' else 'accepted' end as state,
+              coalesce(bool_or(tried) filter (where state <> 'accepted'), false) as tried,
               count(*)::int as events, max(accepted_at) as accepted_at, max(received_at) as latest,
               -- The status and app of the event in the worst state.
               (array_agg(last_status order by state = 'needs_you' desc, state <> 'accepted' desc, received_at desc))[1] as status,
@@ -72,6 +74,7 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
       name: row.name,
       ...sortOrders(row.orders ?? [], row.state),
       state: row.state,
+      tried: row.tried,
       status: row.status,
       acceptedAt: row.accepted_at,
       app: row.app,
@@ -107,7 +110,7 @@ function when(iso: string, timeZone?: string): string {
 function stateWords(person: Person, timeZone?: string): string {
   const others = person.others.map(({ order, state }) => `; ${order} ${OTHER_ORDER[state]}`).join('');
   if (person.state === 'needs_you') return `${person.status ? `turned down, ${person.status}` : 'turned down'}${others}`;
-  if (person.state === 'trying') return `still trying${others}`;
+  if (person.state === 'trying') return `${person.tried ? 'still trying' : 'waiting'}${others}`;
   return person.acceptedAt ? `accepted late, ${when(person.acceptedAt, timeZone)}` : 'accepted late';
 }
 
