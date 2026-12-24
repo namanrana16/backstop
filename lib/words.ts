@@ -4,7 +4,8 @@ import type { SourceKind } from './types';
 
 export const SOURCE_NAMES: Record<SourceKind, string> = { stripe: 'Stripe', shopify: 'Shopify', github: 'GitHub', custom: 'Custom' };
 
-const TYPES: Record<string, string> = {
+// A Map, because a sender may call its type "constructor", which every plain object already has.
+const TYPES = new Map(Object.entries({
   'payment_intent.succeeded': 'Payment',
   'checkout.session.completed': 'Checkout',
   'orders/create': 'New order',
@@ -12,10 +13,10 @@ const TYPES: Record<string, string> = {
   'orders/paid': 'Order paid',
   push: 'Code push',
   deployment: 'Deployment',
-};
+}));
 
 /** "Payment" for payment_intent.succeeded. Types we don't know keep their own name. */
-export const typeName = (type: string) => TYPES[type] ?? type;
+export const typeName = (type: string) => TYPES.get(type) ?? type;
 
 export function bytes(size: number): string {
   if (size < 1024) return `${size} bytes`;

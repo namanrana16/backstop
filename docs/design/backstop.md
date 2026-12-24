@@ -110,6 +110,8 @@ With several apps in the same state, name the one that has been in it longest an
 
 ### While things load, and when they fail
 
+Senders choose what is in an event, so no content may break a page. The payload preview stops at 300,000 characters and indents at most 50 levels, because nesting 20,000 deep would otherwise turn 40 KB into more text than a browser can hold.
+
 | Situation | What shows |
 |---|---|
 | First load | Ruled empty lines in the final layout, no spinner |
@@ -117,6 +119,7 @@ With several apps in the same state, name the one that has been in it longest an
 | Refresh fails | "Can't reach Backstop. This is how things stood at 08:41. Trying again." Old data stays |
 | Any button | Disabled with its own progress text ("Sending 100: 40 of 100") |
 | No results | "No event matches 'priya'. Search covers customer, order and event id." |
+| One page breaks | "This page couldn't be shown." The header, the other pages and the practice panel keep working. "Load it again" reloads the page, and there are links to the others |
 | Unknown workspace link | "This workspace doesn't exist or was cleared. Start a new one." |
 
 ## 5. When an app misbehaves
@@ -478,6 +481,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 15. Hourly cleanup deletes practice stores not visited for 7 days, and never an operator's workspace, however old. "Start over" refuses an operator's workspace and leaves its rows alone.
 16. The receiving route itself answers 200, 401, 404, 413 and 503, and its 200 comes only after the commit.
 17. Messages about an operator's workspace go to its own address, never to the practice inbox. With no address set, nothing is sent.
+18. Event types named like built-in properties, and JSON nested 20,000 deep, show like any other. A page that throws shows a way back.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 
