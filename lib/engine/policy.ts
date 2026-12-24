@@ -30,10 +30,10 @@ const JITTER = 0.2;
 const DEFAULT_SLOW_DOWN = 30;
 const LONGEST_SLOW_DOWN = 60 * 60;
 
-/** Answers that mean the app, or whatever stands in its place, is set up wrong. */
-const REFUSING = new Set([401, 403, 404, 405, 410]);
-/** 4xx answers that say "later" and not "no". */
-const TRY_LATER = new Set([408, 425]);
+/** Answers that mean the app, or whatever stands in its place, is set up wrong. 402 is a host that switched it off. */
+const REFUSING = new Set([401, 402, 403, 404, 405, 410, 421]);
+/** 4xx answers that say "later" and not "no". 499 is a proxy whose connection closed too soon. */
+const TRY_LATER = new Set([408, 423, 425, 499]);
 
 /** What an app's answer means. `null` is no answer at all. */
 export function readAnswer(status: number | null): Result {

@@ -3,9 +3,10 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { closeAppAlert, openAppAlert, sweepAlerts } from '@/lib/engine/alerts';
 import { sendMessages } from '@/lib/engine/messages';
-import { claim, sendAllAgain } from '@/lib/engine/lane';
+import { claim, dismiss, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
-import { answer as answerClaims, drain, sendEvent, sendEvents } from './engine-helpers';
+import { receive } from '@/lib/engine/receive';
+import { answer as answerClaims, drain, json, sendEvent, sendEvents, stripeHeaders } from './engine-helpers';
 import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();
@@ -39,8 +40,13 @@ const open = async () => {
   await pool.query(`update apps set last_status = 401, last_result = 'refusing'`);
   await openAppAlert(pool, store.orders, 'refusing', 401);
 };
-const close = () => closeAppAlert(pool, store.orders, 'refusing');
+const close = async () => {
+  await pool.query(`update apps set last_status = 200, last_result = 'accepted'`);
+  await closeAppAlert(pool, store.orders, 'refusing');
+};
 const run = () => sendMessages(pool, site);
+const answerAll = async (status: number) => answerClaims(pool, await claim(pool, store.orders), status);
+const HOUR = 3600;
 const dashboard = async () => readNow(pool, (await findWorkspace(pool, store.token))!);
 
 test('a queued retry and another 422 never send an all-clear, acceptance sends one', async () => {
@@ -94,19 +100,180 @@ test('a hold on its own sends nothing', async () => {
   expect(received).toEqual([]);
 });
 
-test('an alert that opens and closes all the time sends one opening an hour', async () => {
-  for (let i = 0; i < 4; i += 1) {
+test('a relapse within the hour is told, because the last thing she heard was an all-clear', async () => {
+  await open();
+  await run();
+  await close();
+  await run();
+  await open();
+  await run();
+  expect(received).toEqual([
+    expect.stringContaining('is answering 401'), expect.stringContaining('has stopped answering 401'), expect.stringContaining('is answering 401'),
+  ]);
+});
+
+test('an app that goes back and forth sends three messages in an hour, and the last is never wrong', async () => {
+  const kinds = () => received.map((text) => (text.includes('has stopped') ? 'well' : 'refusing'));
+  for (let i = 0; i < 6; i += 1) {
     await open();
     await run();
     await close();
     await run();
     await elapse(pool, 300);
   }
-  expect(received.filter((text) => text.includes('is answering'))).toHaveLength(1);
-  await elapse(pool, 3600);
+  expect(kinds()).toEqual(['refusing', 'well', 'refusing']);
+
+  // An hour after the first all-clear, but it is refusing again: nothing may say that it is well.
+  await open();
+  await elapse(pool, 1800);
+  await run();
+  expect(kinds()).toEqual(['refusing', 'well', 'refusing']);
+  await close();
+  await run();
+  await run();
+  expect(kinds()).toEqual(['refusing', 'well', 'refusing', 'well']);
+});
+
+test('an all-clear that waited through a second alert goes out once', async () => {
   await open();
   await run();
-  expect(received.filter((text) => text.includes('is answering'))).toHaveLength(2);
+  await close();
+  await open();
+  await elapse(pool, 3601);
+  await run();
+  await close();
+  await run();
+  await elapse(pool, 3601);
+  await run();
+  expect(received).toHaveLength(3);
+  expect(received.filter((text) => text.includes('has stopped'))).toHaveLength(1);
+});
+
+describe('an all-clear that is waiting its hour', () => {
+  /** Told of a 401, an all-clear, a relapse. Then well again, so a second all-clear waits. */
+  const waiting = async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await open();
+      await run();
+      await close();
+      await run();
+    }
+    expect(received).toHaveLength(3);
+    received = [];
+  };
+  const refuse = async (n: number) => {
+    await sendEvents(pool, store, n);
+    await answerAll(401);
+  };
+  const wellMessages = () => received.filter((text) => text.includes('has stopped'));
+
+  test('does not go out after she dismisses what an app that refuses again was waiting for', async () => {
+    await waiting();
+    await refuse(2);
+    const { rows } = await pool.query(`select id from deliveries where app_id = $1`, [store.orders]);
+    for (const { id } of rows) expect(await dismiss(pool, store.workspaceId, id)).toBe(1);
+    await elapse(pool, HOUR + 60);
+    await run();
+    expect(wellMessages()).toEqual([]);
+  });
+
+  test.each([[[401]], [[401, 503]]])('does not go out while the latest answers are %j', async (answers) => {
+    await waiting();
+    for (const status of answers) {
+      await sendEvent(pool, store);
+      await answerClaims(pool, await claim(pool, store.orders, 1), status);
+    }
+    await elapse(pool, HOUR + 60);
+    await run();
+    expect(wellMessages()).toEqual([]);
+    await drain(pool, store.orders, 200);
+    await run();
+    expect(wellMessages()).toHaveLength(1);
+  });
+});
+
+test('time spent waiting is not time spent trying, so an all-clear that failed once is not lost', async () => {
+  await open();
+  await run();
+  await close();
+  answer = 500;
+  await run();
+  await open();
+  await elapse(pool, 50 * 60);
+  await run();
+  answer = 200;
+  await elapse(pool, 20 * 60);
+  await close();
+  received = [];
+  await run();
+  expect(received).toEqual([expect.stringContaining('has stopped answering 401')]);
+});
+
+test("one sender's signatures alert doesn't hold back another's", async () => {
+  for (const kind of ['stripe', 'shopify'] as const) {
+    await receive(pool, { token: store.sources[kind].token, raw: json({}), headers: new Headers() });
+    await sweepAlerts(pool);
+    await run();
+  }
+  expect(received).toEqual([expect.stringContaining('to your Stripe address'), expect.stringContaining('to your Shopify address')]);
+});
+
+test("one app's all-clear doesn't hold back another's", async () => {
+  await open();
+  await run();
+  await close();
+  await run();
+  await openAppAlert(pool, store.analytics, 'refusing', 401);
+  await run();
+  await close();
+  await closeAppAlert(pool, store.analytics, 'refusing');
+  await run();
+  expect(received).toHaveLength(4);
+  expect(received[3]).toMatch(/^Analytics app has stopped/);
+});
+
+describe('the end of a signatures alert', () => {
+  const stripe = async (good: boolean) => {
+    const raw = json({ id: `evt_${Math.random()}` });
+    const { token, secret } = store.sources.stripe;
+    await receive(pool, { token, raw, headers: stripeHeaders(good ? secret! : 'wrong', raw) });
+    await sweepAlerts(pool);
+    await run();
+  };
+
+  test('a good request is proof', async () => {
+    await stripe(false);
+    await elapse(pool, 60);
+    await stripe(true);
+    expect(received).toHaveLength(2);
+    expect(received[1]).toMatch(/^Requests to your Stripe address are no longer being turned away/);
+  });
+
+  test('it does not go out while requests are being turned away again', async () => {
+    await stripe(false);
+    await elapse(pool, 60);
+    answer = 500;
+    await stripe(true);
+    await elapse(pool, 61);
+    answer = 200;
+    received = [];
+    await stripe(false);
+    expect(received).toEqual([]);
+  });
+
+  test.each([false, true])('a quiet day is not (a good request before the bad one: %s)', async (goodBefore) => {
+    if (goodBefore) await stripe(true);
+    await elapse(pool, 60);
+    await stripe(false);
+    await elapse(pool, 24 * HOUR + 60);
+    await sweepAlerts(pool);
+    await run();
+    // The good request's own copies were never delivered here, so Overdue speaks too.
+    const about = received.filter((text) => text.includes('Stripe'));
+    expect(about).toHaveLength(2);
+    expect(about[1]).not.toContain('no longer being turned away');
+    expect(about[1]).toMatch(/^Nothing with a matching signature has come to your Stripe address since we turned away 1 request/);
+  });
 });
 
 test('an alert that closed before we could mention it is never mentioned', async () => {
@@ -140,8 +307,6 @@ const turnDown = async (n: number) => {
   await sendEvents(pool, store, n);
   await drain(pool, store.orders, 422);
 };
-const answerAll = async (status: number) => answerClaims(pool, await claim(pool, store.orders), status);
-const HOUR = 3600;
 
 describe('an open alert speaks up again', () => {
   test('one old 422, then 50 new ones two days later', async () => {

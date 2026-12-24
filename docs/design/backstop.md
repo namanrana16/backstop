@@ -105,7 +105,7 @@ Show the first line that is true:
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
 | Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If she dismissed some: 214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted. |
 
-The advice for a refusing app follows the status. 401 and 403: check its signing secret. 404, 405 and 410: check its address, or whether it is running. 3xx: it has moved; use its new address.
+The advice for a refusing app follows the status. 401 and 403: check its signing secret. 402: its host has switched it off, so check the plan and the bill there. 404, 405, 410 and 421: check its address, or whether it is running. 3xx: it has moved; use its new address.
 
 A held app that the sentence isn't about gets a line of its own below, under "Also on hold". Not under "Also needs you": it doesn't.
 
@@ -122,6 +122,7 @@ Senders choose what is in an event, so no content may break a page. The payload 
 | First load | Ruled empty lines in the final layout, no spinner |
 | Refresh | Old data stays. Nothing flickers |
 | Refresh fails | "Can't reach Backstop. This is how things stood at 08:41. Trying again." Old data stays |
+| The browser is offline | "You're offline. This is how things stood at 08:41. It updates by itself when you're back." At once: a browser that is offline stops asking, so no refresh ever fails |
 | Any button | Disabled with its own progress text ("Sending 100: 40 of 100") |
 | No results | "No event matches 'priya'. Search covers customer, order and event id." |
 | One page breaks | "This page couldn't be shown." The header, the other pages and the practice panel keep working. "Load it again" reloads the page, and there are links to the others |
@@ -140,8 +141,10 @@ The heart of the product. All numbers live in `lib/engine/policy.ts` as pure fun
 | **Accepted** | 2xx within 10 s | Done |
 | **Slow down** | 429 | The whole lane waits for `Retry-After` (seconds or a date), or 30 s without one, at most 1 hour. Not a failure |
 | **Turned down** | 400, 409, 413, 415, 422 and any other 4xx not named here | "Needs you" at once. Trying the same thing again won't help. The app is up |
-| **Refusing** | 401, 403, 404, 405, 410, any 3xx | The app or its address is set up wrong, or a host is answering in its place. Keep the event and keep trying |
-| **Trouble** | 5xx, 408, 425, timeout, connection, DNS or TLS failure | Keep trying |
+| **Refusing** | 401, 402, 403, 404, 405, 410, 421, any 3xx | The app or its address is set up wrong, or a host is answering in its place. Keep the event and keep trying |
+| **Trouble** | 5xx, 408, 423, 425, 499, timeout, connection, DNS or TLS failure | Keep trying |
+
+**Four 4xx codes that aren't about the event.** 402 is what a host such as Vercel answers for a site it has switched off. 421 means the request reached a server that doesn't serve this address. 423 is a lock, and locks end. 499 is a proxy saying the connection closed before the app answered. In none of them has the app read the event and turned it down, so we don't stop.
 
 **409 right after a try with no answer** means "later", not "no". The app is probably still working on the copy that timed out, or has already finished with it. So we try again by 5.2, up to 3 times, and only then ask her. It shows the app is up, so it never starts a hold. The app can tell it is the same event by `webhook-id`. A 409 after any other answer is turned down.
 
@@ -181,7 +184,14 @@ After a failure wait 5 s, 15 s, 30 s, then 60 s between tries until it has waite
 | Signatures | A source refused a signature in the last 24 hours, and has had no good request since | A good request arrives, or 24 hours pass |
 | Too large | A source refused a request for its size in the last 24 hours | 24 hours pass. A later good request doesn't bring the lost one back |
 
-Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes, at most one opening an hour per app and alert. A failed message never holds up deliveries. It is tried again every minute for an hour, counted from its first failure.
+Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes. A failed message never holds up deliveries. It is tried again every minute for an hour, counted from its first failure. Time an all-clear spends waiting doesn't count.
+
+**The last message must not leave her believing something false.** An app that goes wrong, recovers and goes wrong again within the hour would otherwise end on "has stopped answering 401". Four rules, for each app and alert:
+
+- An opening waits if another went out in the last hour, **unless an all-clear has followed that one**, or she has dismissed what it was about. A relapse is news.
+- An all-clear waits until an hour after the last one, so an app that goes back and forth all day can't fill her phone. If it is well again after a relapse, she hears so up to an hour late. Being told too late that it is well does less harm than being told wrongly.
+- An all-clear never goes out while the same alert is open again. If that one was mentioned too, its own all-clear is enough. For a refusing app the latest answer must also be a yes or a no to an event: one 401 raises no alert, but it is no all-clear either.
+- The signatures all-clear needs proof: a good request after the last bad one. If 24 hours pass with neither, the message says that instead, because a wrong secret and a quiet day look the same from here.
 
 **An open alert speaks up again when things get worse.** One old event that nobody dealt with must not hide fifty new ones. So a message goes out again once the count has at least doubled since the last one and an hour has passed. If the count has fallen in between, the lowest point is what must double. The same rule brings back a message we had given up on. Overdue alerts count only the events that are overdue, so ordinary traffic beside one stuck event doesn't set it off.
 
@@ -204,7 +214,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 
 The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
 
-**What "Send these again" covers.** Deliveries in state `needs_you` that the app never accepted. An app gets there by answering 4xx, except 408, 425 and 429, which mean later, and 401, 403, 404, 405 and 410, which mean it is set up wrong. A 409 gets there too, but after a try that got no answer only once it has been tried 3 more times. Everything else is left alone: `accepted`, `dismissed`, `waiting`, `sending`, and an extra copy that failed after an earlier yes.
+**What "Send these again" covers.** Deliveries in state `needs_you` that the app never accepted. An app gets there by answering 4xx, except 408, 423, 425, 429 and 499, which mean later, and 401, 402, 403, 404, 405, 410 and 421, which mean it is set up wrong. A 409 gets there too, but after a try that got no answer only once it has been tried 3 more times. Everything else is left alone: `accepted`, `dismissed`, `waiting`, `sending`, and an extra copy that failed after an earlier yes.
 
 **New failures while she reads.** The page gets the count together with the moment the newest of them was turned down, and the button gives that moment back. Those moments are taken while the lane is locked, so nothing unseen can have an earlier one. What was turned down later isn't sent, and doesn't stop the press either. Otherwise "from 09:00, no end" could never be sent while the app is still turning things down. "Send all again" on Now is stricter: if anything new was turned down, it sends nothing and asks her to look again.
 
@@ -324,7 +334,7 @@ A mode ends by itself 30 minutes after it was set, so nothing keeps failing afte
 - State always has a word and a shape: accepted (stamp outline), waiting (open circle), held (two bars), needs you (solid square).
 - Motion only when state changes: the stamp lands in 150 ms. None under `prefers-reduced-motion`.
 - No gradients, glows, emoji, stat-card grids or component library defaults.
-- Phone: one column, sentence then cards, targets at least 44 px. Keyboard: everything reachable by Tab in reading order, `/` to search, `Esc` to close, focus always visible.
+- Phone: one column, sentence then cards, targets at least 44 px. Keyboard: everything reachable by Tab in reading order, `/` to search except while a field has the focus, `Esc` to close, focus always visible. The words in the header never break, down to 320 px.
 
 | Use | Colour | Contrast on page |
 |---|---|---|
@@ -621,6 +631,9 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 26. The practice app refuses a wrong, short, missing, stale, future or malformed signature, and everything while its secret is empty. It accepts one good signature of several.
 27. Every page carries the policy with a new nonce each time, and Next.js is told it. Events, the API and the practice apps don't wait for it. Every header we send to an app is in Connect.
 28. Times are picked in the visitor's zone, in winter and summer, and a time without a zone is refused. The last microsecond of the last minute is in. "Send these again" sends what the filter matched when she read it, on all pages, each once, to one app, the oldest 1,000 per press. New failures neither join nor block it. It never touches what was accepted, handled, waiting or being sent.
+29. An app on hold behind 503 that then answers 402 keeps every event, and takes them all once it is back. 421, 423 and 499 give up on nothing either.
+30. A relapse within the hour is told. An app that goes back and forth sends at most two openings and one all-clear in its first hour, and never an all-clear while it is refusing. Bad signatures followed by 24 quiet hours are never called fixed.
+31. A browser that is offline says so, and `/` typed in a field stays in it.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

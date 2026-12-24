@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import useSWR, { type SWRConfiguration } from 'swr';
 import { slowDownSeconds } from '@/lib/engine/policy';
 
@@ -57,6 +57,25 @@ export const retryOptions = {
   },
 } satisfies SWRConfiguration;
 
+function onConnectionChange(changed: () => void) {
+  window.addEventListener('online', changed);
+  window.addEventListener('offline', changed);
+  return () => {
+    window.removeEventListener('online', changed);
+    window.removeEventListener('offline', changed);
+  };
+}
+
+/**
+ * SWR stops asking while the browser is offline, so no request fails and no error says that the page is old.
+ * The server doesn't know, and says no. React then asks again in the browser, after the first render matched.
+ */
+export const useOffline = () => useSyncExternalStore(onConnectionChange, () => !navigator.onLine, () => false);
+
+/** Whether a key pressed here belongs to a field, not to our shortcuts. */
+export const isTyping = (target: HTMLElement | null) =>
+  target !== null && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+
 /**
  * Asks again every 2 seconds while the tab is visible, and keeps the old answer on screen meanwhile.
  * `at` is the database's time now, so countdowns are right even if this computer's clock is wrong.
@@ -67,8 +86,9 @@ export function useLive<T extends { at: string }>(path: string) {
     keepPreviousData: true,
     ...retryOptions,
   });
-  const at = useServerTime(data?.at, Boolean(error));
-  return { data: data && at ? { ...data, at } : data, error, isLoading, refresh: () => mutate() };
+  const offline = useOffline();
+  const at = useServerTime(data?.at, offline || Boolean(error));
+  return { data: data && at ? { ...data, at } : data, error, offline, isLoading, refresh: () => mutate() };
 }
 
 const LONGEST_GUESS_MS = 5_000;

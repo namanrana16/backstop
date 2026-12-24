@@ -585,6 +585,25 @@ describe('outages', () => {
     expect(lasted).toBeLessThan(outage + 100);
     expect((await alertsOf(pool, 'refusing')).every((a) => a.closed_at !== null)).toBe(true);
   }, 180_000);
+
+  // Review 11, A1: a host that switched the app off answers in its place.
+  test.each([402, 421, 423, 499])('41 events on hold behind 503, then %i for 25 s: none is given up on', async (status) => {
+    const store = await createStore(pool);
+    await startHold(pool, store);
+    await sendEvents(pool, store, 38);
+    for (let t = 0; t < 25; t += 1) {
+      if ((await appsWithWork(pool)).includes(store.orders)) await drain(pool, store.orders, status);
+      await elapse(pool, 1);
+    }
+    const states = async () => (await deliveriesOf(pool, store.orders)).map((delivery) => delivery.state);
+    expect(await states()).toEqual(Array(41).fill('waiting'));
+    expect((await appRow(pool, store.orders)).held_at).not.toBeNull();
+    expect(await alertsOf(pool, 'turned_down')).toEqual([]);
+
+    await elapse(pool, 30);
+    await drain(pool, store.orders, 200);
+    expect(await states()).toEqual(Array(41).fill('accepted'));
+  });
 });
 
 /** Sends `count` events and has the orders app turn every one down. */

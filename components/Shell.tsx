@@ -6,8 +6,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { PracticeMode } from '@/lib/types';
 import type { NowView } from '@/lib/view';
 import { Button } from './Button';
-import { clock, request, retryOptions, useAction, useLive } from './live';
+import { isTyping, request, useAction, useLive } from './live';
 import { Panel } from './Panel';
+import { Stale } from './Stale';
 import styles from './Shell.module.css';
 
 interface StoreContext {
@@ -58,7 +59,7 @@ function usePracticeModes(api: string, refresh: () => Promise<unknown>) {
 /** Everything around a workspace's pages. It also holds the live state, so the panel works on every page. */
 export function Shell({ token, children }: { token: string; children: ReactNode }) {
   const api = `/api/w/${token}`;
-  const { data: now, error, refresh } = useLive<NowView>(`${api}/now`);
+  const { data: now, error, offline, refresh } = useLive<NowView>(`${api}/now`);
   const modes = usePracticeModes(api, refresh);
   const [panel, setPanel] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -75,8 +76,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && panel) close();
-      const typing = event.target instanceof HTMLElement && event.target.closest('input[type=search], select, textarea');
-      if (event.key !== '/' || typing || event.metaKey || event.ctrlKey) return;
+      if (event.key !== '/' || isTyping(event.target as HTMLElement) || event.metaKey || event.ctrlKey) return;
       event.preventDefault();
       const search = document.getElementById('search');
       if (search) search.focus();
@@ -108,12 +108,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
               {now && !now.practice ? 'Connect' : 'Practice'}
             </button>
           </header>
-          {error && now && (
-            <p className={styles.stale} role="status">
-              {error.status === 429 ? 'Too many requests.' : "Can't reach Backstop."} This is how things stood at {clock(now.at, true)}.
-              {retryOptions.shouldRetryOnError(error) ? ' Trying again.' : ` ${error.message}`}
-            </p>
-          )}
+          {now && <Stale at={now.at} offline={offline} error={error} />}
           <main className={styles.content}>
             {error && !now ? <p role="alert">{error.message}</p> : children}
           </main>

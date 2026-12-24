@@ -17,6 +17,8 @@ interface Pending {
   rejected: number;
   /** What the app answered last. An alert about a refusal can outlive the refusing. */
   latest?: number | null;
+  /** For a signatures alert: whether a good request has come since the last bad one. */
+  proven: boolean | null;
   token: string;
   practice: boolean;
   alert_url: string | null;
@@ -28,10 +30,14 @@ const seconds = (n: number) => `make_interval(secs => ${n})`;
 
 /** We tried the first message for an hour and gave up. */
 export const exhausted = `al.first_failed_at <= now() - ${seconds(MESSAGE_TRIED_FOR_SECONDS)}`;
+/** Another alert of the same kind about the same app or sender. */
+const sameAs = (other: string) => `${other}.kind = al.kind and ${other}.id <> al.id
+    and ${other}.app_id is not distinct from al.app_id and ${other}.source_id is not distinct from al.source_id`;
+
+/** She heard of the last one within the hour, and no all-clear since. After an all-clear a relapse is news. */
 export const coolingDown = `al.open_sent_at is null and exists (
-  select 1 from alerts earlier where earlier.kind = al.kind and earlier.id <> al.id
-    and earlier.app_id is not distinct from al.app_id and earlier.source_id is not distinct from al.source_id
-    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
+  select 1 from alerts earlier where ${sameAs('earlier')}
+    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)} and earlier.close_sent_at is null)`;
 
 // Read a status only when every remaining rejection has the same cause.
 export const rejectionSummary = `left join lateral (
@@ -56,6 +62,19 @@ const opening = `(al.open_sent_at is null and al.first_failed_at is null)
   or (${alertCount} >= ${REPEAT_WHEN_TIMES} * coalesce(al.told_count, 1)
     and greatest(al.open_sent_at, al.first_failed_at + ${seconds(MESSAGE_TRIED_FOR_SECONDS)}) <= now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
 
+// An all-clear waits
+// - while the same thing is wrong again,
+// - until an hour after the last one, so an app that goes back and forth can't fill her phone,
+// - for ever if a later alert was mentioned, because that one has its own,
+// - and until the app's latest answer proves it well: it may refuse again without a new alert.
+const allClearWaits = `al.closed_at is not null and (exists (
+  select 1 from alerts other where ${sameAs('other')}
+    and (other.closed_at is null
+      or other.close_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)}
+      or (other.opened_at > al.opened_at and other.open_sent_at is not null)))
+  or (al.kind = 'refusing' and not exists (
+    select 1 from apps where id = al.app_id and last_result in ('accepted', 'turned_down'))))`;
+
 // A closed one says so once, if she heard that it opened. Its hour of tries is its own.
 const closing = `al.open_sent_at is not null and al.close_sent_at is null
   and (al.first_failed_at is null or al.first_failed_at < al.closed_at or not (${exhausted}))`;
@@ -70,6 +89,12 @@ async function lowerCounts(pool: pg.Pool) {
   );
 }
 
+/** An hour of tries means an hour of trying. Time spent waiting doesn't count. */
+async function restartWaiting(pool: pg.Pool) {
+  await pool.query(
+    `update alerts al set first_failed_at = null where al.first_failed_at is not null and al.close_sent_at is null and ${allClearWaits}`);
+}
+
 /**
  * Takes the messages that are due and books their next try in the same step, so two workers
  * can't both send one and a crash only means trying again a minute later.
@@ -80,7 +105,7 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
        select al.id from alerts al join workspaces w on w.id = al.workspace_id ${rejectionSummary}
        where al.kind <> 'held' and al.next_send_at <= now() and (w.practice or w.alert_url is not null)
          and case when al.closed_at is null then ${opening} else ${closing} end
-         and not (${coolingDown})
+         and not (${coolingDown}) and not (${allClearWaits})
          and (al.kind <> 'turned_down' or case when al.closed_at is not null then not exists (
            select from deliveries where app_id = al.app_id and unresolved_rejection and accepted_at is null)
            else rejected.total > 0 end)
@@ -95,7 +120,8 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
        al.token, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
-       ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest
+       ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest,
+       (select last_good_at > bad_signature_at from sources where id = al.source_id) as proven
      from booked al ${rejectionSummary}`,
   );
   return rows;
@@ -103,6 +129,7 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
 
 export async function sendMessages(pool: pg.Pool, publicUrl: string): Promise<void> {
   await lowerCounts(pool);
+  await restartWaiting(pool);
   await Promise.all((await takeDue(pool)).map((message) => sendOne(pool, publicUrl, message)));
 }
 

@@ -53,6 +53,10 @@ group('the sentence', () => {
     expect(refused(401).detail).toContain('signing secret');
     expect(refused(404).detail).toContain('address');
     expect(refused(308).detail).toContain('moved');
+    expect(refused(402)).toMatchObject({ tone: 'needs_you', text: 'Orders app is answering 402 Payment Required.' });
+    expect(refused(402).detail).toContain('Its host has switched it off. Check the plan and the bill there.');
+    expect(refused(421).text).toBe('Orders app is answering 421 Misdirected Request.');
+    expect(refused(421).detail).toContain('Check its address');
   });
 
   test('says what a refusing app answers now, if that is something else', () => {

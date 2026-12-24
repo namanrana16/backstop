@@ -21,9 +21,9 @@ export const WORKER_MISSING_SECONDS = 20;
 const STATUS_WORDS: Record<number, string> = {
   200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content',
   301: 'Moved Permanently', 302: 'Found', 307: 'Temporary Redirect', 308: 'Permanent Redirect',
-  400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',
-  409: 'Conflict', 410: 'Gone', 413: 'Content Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content',
-  429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout',
+  400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',
+  409: 'Conflict', 410: 'Gone', 413: 'Content Too Large', 415: 'Unsupported Media Type', 421: 'Misdirected Request',
+  422: 'Unprocessable Content', 423: 'Locked', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout',
 };
 
 export const statusText = (status: number | null) =>
@@ -42,6 +42,7 @@ export function duration(seconds: number): string {
 /** What to do about an app that refuses events. */
 export function refusingAdvice(status: number | null): string {
   if (status === 401 || status === 403) return 'Check its signing secret.';
+  if (status === 402) return 'Its host has switched it off. Check the plan and the bill there.';
   if (status !== null && status >= 300 && status < 400) return 'It has moved. Give us its new address.';
   return 'Check its address, and that it is running.';
 }
@@ -240,7 +241,7 @@ export function nextTryText(app: Pick<AppView, 'nextTry' | 'sending' | 'heldSinc
 }
 
 /** The text sent to Riya's message address. It has to make sense on its own, in a phone notification. */
-export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null }): string {
+export function alertMessage(message: { kind: AlertKind; closing: boolean; about: string; last_status: number | null; count: number; rejected?: number; latest?: number | null; proven?: boolean | null }): string {
   const { kind, closing, about, last_status: status, count: n, rejected = 0 } = message;
   const them = n === 1 ? 'it' : 'them';
   const refused = refusal(about, status, message.latest === undefined ? status : message.latest);
@@ -259,7 +260,9 @@ export function alertMessage(message: { kind: AlertKind; closing: boolean; about
         : `${about} hasn't taken ${count(n, 'event')} for over 30 minutes. ${n === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.`;
     case 'signatures':
       return closing
-        ? `Requests to your ${about} address are no longer being turned away.`
+        ? message.proven
+          ? `Requests to your ${about} address are no longer being turned away.`
+          : `Nothing with a matching signature has come to your ${about} address since we turned away ${count(n, 'request')}. Check that the secret here is the one ${about} shows.`
         : `We turned away ${count(n, 'request')} to your ${about} address: the signature doesn't match. If you changed the secret, change it here too.`;
     case 'too_large':
       return closing

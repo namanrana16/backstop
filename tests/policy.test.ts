@@ -8,13 +8,13 @@ describe('reading an answer', () => {
   test('429 means slow down', () => {
     expect(readAnswer(429)).toBe('slow_down');
   });
-  test.each([400, 409, 413, 415, 422, 402, 406, 411, 418, 423, 451, 499])('%i means turned down', (status) => {
+  test.each([400, 409, 413, 415, 422, 406, 411, 418, 451])('%i means turned down', (status) => {
     expect(readAnswer(status)).toBe('turned_down');
   });
-  test.each([401, 403, 404, 405, 410, 300, 301, 302, 303, 304, 307, 308])('%i means refusing', (status) => {
+  test.each([401, 402, 403, 404, 405, 410, 421, 300, 301, 302, 303, 304, 307, 308])('%i means refusing', (status) => {
     expect(readAnswer(status)).toBe('refusing');
   });
-  test.each([500, 501, 502, 503, 504, 599, 408, 425])('%i means trouble', (status) => {
+  test.each([500, 501, 502, 503, 504, 599, 408, 423, 425, 499])('%i means trouble', (status) => {
     expect(readAnswer(status)).toBe('trouble');
   });
   test('no answer at all means trouble', () => {
