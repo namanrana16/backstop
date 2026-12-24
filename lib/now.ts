@@ -1,5 +1,6 @@
 import type pg from 'pg';
-import { followUp } from './followup';
+import { ACCEPTED_LATE, followUp } from './followup';
+import { RECORD_DAYS } from './engine/policy';
 import { alertCount, coolingDown, exhausted, rejectionSummary } from './engine/messages';
 import type { AlertView, AppView, NowView } from './view';
 
@@ -68,10 +69,9 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
        select (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is null)::int as needs_you,
               (select count(*) from deliveries where app_id = a.id and state = 'needs_you' and accepted_at is not null)::int as extra_failed,
               (select count(*) from deliveries where app_id = a.id and state = 'dismissed')::int as dismissed,
-              (select count(*) from deliveries where app_id = a.id and delayed
-                 and accepted_at > now() - interval '24 hours')::int as late) settled
+              (select count(*) from deliveries d where d.app_id = a.id and ${ACCEPTED_LATE})::int as late) settled
      left join lateral (
-       select opened_at, closed_at from alerts where app_id = a.id and kind = 'held' and closed_at > now() - interval '24 hours'
+       select opened_at, closed_at from alerts where app_id = a.id and kind = 'held' and closed_at > now() - interval '${RECORD_DAYS} days'
        order by closed_at desc limit 1) hold on true
      where a.workspace_id = $1 order by a.created_at, a.id`,
     [workspaceId],

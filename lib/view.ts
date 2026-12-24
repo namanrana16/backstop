@@ -21,7 +21,7 @@ export interface AppView {
   rateLimited: boolean;
   oldestOpen: string | null;
   nextTry: string | null;
-  /** The latest hold that ended in the last 24 hours. */
+  /** The latest hold that ended in the last 7 days. */
   lastHold: { from: string; to: string } | null;
   acceptedLate: number;
 }
@@ -41,7 +41,9 @@ export interface AlertView {
 }
 
 export interface Person {
-  email: string;
+  /** Tells two lines apart. Not for showing. */
+  key: string;
+  email: string | null;
   name: string | null;
   orders: string[];
   state: 'needs_you' | 'trying' | 'accepted';

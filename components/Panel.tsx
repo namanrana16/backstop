@@ -116,7 +116,7 @@ function Practice() {
       {now?.apps.map((app) => <Switch key={app.id} app={app} onChange={() => setReport('')} disabled={reset.busy} />)}
 
       <section>
-        <h3>Messages Riya would get</h3>
+        <h3>Alerts sent for this store</h3>
         {now?.inbox.length ? (
           <ol className={styles.inbox}>
             {now.inbox.map((message) => (

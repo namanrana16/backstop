@@ -26,7 +26,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
             </p>
           )}
         </div>
-        {people.length > 0 && <CopyOutstanding outstanding={outstanding} />}
+        {people.length > 0 && <CopyList people={outstanding + late} />}
       </div>
 
       {people.length > 0 && (
@@ -40,18 +40,18 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
           </thead>
           <tbody>
             {people.map((person) => (
-              <Line key={person.email} person={person} />
+              <Line key={person.key} person={person} />
             ))}
           </tbody>
         </table>
       )}
       {outstanding + late > people.length && (
-        <p className={styles.more}>Showing {people.length} of {(outstanding + late).toLocaleString('en')}. The copied list has everyone outstanding.</p>
+        <p className={styles.more}>Showing {people.length} of {(outstanding + late).toLocaleString('en')}. The copied list has everyone.</p>
       )}
       {unnamed > 0 && <p className={styles.more}>{count(unnamed, 'delayed event')} with no customer we could read.</p>}
       <p className={`${styles.limits} quiet small`}>
         {watched.length
-          ? `Accepted means ${watched.join(' or ')} answered “OK” (a 2xx status). It doesn't prove the order was made. This covers events that reached Backstop.`
+          ? `Accepted means ${watched.join(' or ')} answered “OK” (a 2xx status). It doesn't prove the order was made. This covers events that reached Backstop, and we read customers only from Stripe payments and checkouts, and Shopify orders.`
           : 'None of your apps is marked as one your customers would notice, so nobody is listed here.'}
       </p>
     </section>
@@ -64,24 +64,37 @@ function heading(outstanding: number, late: number): string {
   return 'No customer to follow up';
 }
 
-function CopyOutstanding({ outstanding }: { outstanding: number }) {
+function CopyList({ people }: { people: number }) {
   const { api } = useStore();
   const [copied, setCopied] = useState(false);
+  /** The text, if the browser wouldn't take it. Some only allow copying in the very moment of the click. */
+  const [byHand, setByHand] = useState<string | null>(null);
   const copy = useAction(async () => {
-    const { text } = await request<{ text: string }>(`${api}/follow-up`);
-    await navigator.clipboard.writeText(text).catch(() => {
-      throw new Error("Your browser didn't allow copying.");
-    });
+    setByHand(null);
+    const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const { text } = await request<{ text: string }>(`${api}/follow-up?tz=${zone}`);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setByHand(text);
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 3_000);
   });
   return (
     <div className={styles.copy}>
-      <Button disabled={!outstanding} busy={copy.busy} onClick={copy.run}>
-        {copied ? 'Copied' : outstanding ? 'Copy outstanding' : 'Nobody outstanding'}
+      <Button busy={copy.busy} onClick={copy.run}>
+        {copied ? 'Copied' : `Copy ${count(people, 'customer')}`}
       </Button>
       {copy.error && <p role="alert">{copy.error}</p>}
-      <span className="visuallyHidden" role="status">{copied ? `${count(outstanding, 'customer')} copied.` : ''}</span>
+      {byHand !== null && (
+        <label className={styles.byHand}>
+          <span role="alert">Your browser didn&apos;t allow copying. Copy it from here:</span>
+          <textarea readOnly autoFocus rows={5} value={byHand} onFocus={(event) => event.currentTarget.select()} />
+        </label>
+      )}
+      <span className="visuallyHidden" role="status">{copied ? `${count(people, 'customer')} copied.` : ''}</span>
     </div>
   );
 }
@@ -102,11 +115,15 @@ function orders(refs: string[]) {
 
 function Line({ person }: { person: Person }) {
   const { token } = useStore();
+  const { name, email, orders: [order] } = person;
   return (
     <tr>
       <th scope="row">
-        <Link href={`/w/${token}/events?q=${encodeURIComponent(person.email)}`}>{person.name ?? <Email address={person.email} />}</Link>
-        {person.name && <span className="quiet small"><Email address={person.email} /></span>}
+        <Link href={`/w/${token}/events?q=${encodeURIComponent(email ?? name ?? order ?? '')}`}>
+          {name ?? (email ? <Email address={email} /> : `Order ${order}`)}
+        </Link>
+        {name && email && <span className="quiet small"><Email address={email} /></span>}
+        {!email && <span className="quiet small">No email in the event</span>}
       </th>
       <td className={styles.orders}>{orders(person.orders)}</td>
       <td className={styles.state}>

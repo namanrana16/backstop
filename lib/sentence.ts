@@ -1,5 +1,5 @@
 import type { AlertView, AppView, NowView } from './view';
-import { readAnswer } from './engine/policy';
+import { readAnswer, RECORD_DAYS } from './engine/policy';
 import type { AlertKind } from './types';
 
 // Section 4 of the spec: the one sentence that says how things are. Pure, so every line can be tested.
@@ -111,14 +111,14 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   }
 
   const [overdue, ...moreOverdue] = alertsOf('overdue');
-  const late = overdue && appOf(overdue);
-  if (late?.oldestOpen) {
+  const stuck = overdue && appOf(overdue);
+  if (stuck?.oldestOpen) {
     return {
       tone: 'needs_you',
-      text: `${late.name} hasn't taken ${count(overdue!.count, 'event')} for over ${duration(secondsBetween(late.oldestOpen, at))}.`,
-      detail: `${late.open > overdue!.count ? `All ${count(late.open, 'event')} still on the way are` : late.open === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
+      text: `${stuck.name} hasn't taken ${count(overdue!.count, 'event')} for over ${duration(secondsBetween(stuck.oldestOpen, at))}.`,
+      detail: `${stuck.open > overdue!.count ? `All ${count(stuck.open, 'event')} still on the way are` : stuck.open === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
       alertId: overdue!.id,
-      appId: late.id,
+      appId: stuck.id,
     };
   }
 
@@ -176,15 +176,28 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     };
   }
 
+  const late = apps.filter((app) => app.acceptedLate > 0).sort((a, b) => b.acceptedLate - a.acceptedLate);
+  const othersLate = (n: number) => (n > 0 ? ` ${count(n, 'other app')} took some events late.` : '');
   const back = apps.filter((app) => app.lastHold).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
     const { from, to } = back.lastHold;
     const seconds = secondsBetween(from, to);
-    const when = seconds < 120 ? `for ${duration(seconds)}` : `from ${clock(from)} to ${clock(to)}`;
+    // Two equal times say nothing, so a short one is a length. An older one needs its date as well.
+    const old = secondsBetween(to, at) > 24 * 60 * 60;
+    const when = seconds < 120 ? `for ${duration(seconds)}${old ? ` on ${clock(from)}` : ''}` : `from ${clock(from)} to ${clock(to)}`;
     return {
       tone: 'back',
       text: `${back.name} is back. Deliveries were on hold ${when}.`,
-      detail: `${count(back.acceptedLate, 'event')} arrived late in the last 24 hours. Nothing is outstanding.`,
+      detail: `${back.acceptedLate ? `${count(back.acceptedLate, 'event')} arrived late in the last ${RECORD_DAYS} days.` : ''}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.trim(),
+    };
+  }
+  if (late[0]) {
+    // Not "everything", if she dismissed something: that one never arrived.
+    const all = apps.some((app) => app.dismissed) ? '' : 'Everything has arrived. ';
+    return {
+      tone: 'back',
+      text: `${all}${count(late[0].acceptedLate, 'event')} reached ${late[0].name} late.`,
+      detail: `That was in the last ${RECORD_DAYS} days.${othersLate(late.length - 1)} Nothing is outstanding.`,
     };
   }
 

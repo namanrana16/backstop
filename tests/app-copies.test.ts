@@ -33,7 +33,13 @@ test('a failed extra copy is separate from the original acceptance', () => {
   const html = render(false, { open: 0, needsYou: 0, extraFailed: 1, lastStatus: 422 });
   expect(html).toContain('1 extra copy');
   expect(html).toContain('app=orders&amp;state=extra_failed');
-  expect(html).not.toMatch(/Has everything|Turned down 1 event/);
+  expect(html).not.toMatch(/Nothing waiting|Turned down 1 event/);
+});
+
+test('an app with nothing left says only that', () => {
+  const html = render(false, { open: 0, needsYou: 0, lastStatus: 200 });
+  expect(html).toContain('Nothing waiting or turned down');
+  expect(html).not.toContain('everything');
 });
 
 test('an app whose events she handled herself is not marked as having them', () => {

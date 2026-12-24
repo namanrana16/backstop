@@ -100,13 +100,16 @@ Show the first line that is true:
 | Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match, so we didn't take them. Check the secret for Stripe. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's recent deliveries. |
 | A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
 | Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
-| Held in the last 24 hours, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. (Under 2 minutes: "It was down for 22 seconds.") |
+| Held in the last 7 days, now clear | Orders app is back. It was down from 02:14 to 02:34. 37 events arrived late. (Under 2 minutes: "It was down for 22 seconds.") |
+| Something arrived late in the last 7 days, with no hold | Everything has arrived. 1 event reached Orders app late. |
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
 | Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If she dismissed some: 214 events in the last 24 hours. You handled 3 yourself, and the rest were accepted. |
 
 The advice for a refusing app follows the status. 401 and 403: check its signing secret. 404, 405 and 410: check its address, or whether it is running. 3xx: it has moved; use its new address.
 
 A held app that the sentence isn't about gets a line of its own below, under "Also on hold". Not under "Also needs you": it doesn't.
+
+The record of a healed outage stays 7 days, or until the store is emptied. Riya may open this the morning after, or after a weekend, and it is what tells her whom to write to. "All quiet" is never said while there is a late event in it.
 
 With several apps in the same state, name the one that has been in it longest and add "and 1 other app". "All accepted" may only be shown when nothing is undelivered. The next try is `next_probe_at` for a held app, otherwise the later of the earliest `next_try_at` and `resume_after`. When that is now or past, say "Sending now" instead of a countdown.
 
@@ -204,11 +207,13 @@ The answer shows the number actually put back in line. A delivery being sent rig
 
 Customers Riya may need to write to.
 
-- **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her and wasn't dismissed, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 24 hours that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
+- **Who is on it.** For apps marked "customers notice when this is down": every delivery that is undelivered or needs her and wasn't dismissed, whatever its age, if it is **delayed** or has waited over 60 s; and every one accepted in the last 7 days that was delayed or took over 60 s. A delivery is delayed once it has failed, or has been waiting while its lane was held.
 - **One line per person**, by email address ignoring case, across Stripe and Shopify: name, order references, and the worst state among their events: "Needs you, 422", "Trying again in 8 s", or "Accepted at 08:41".
 - Those still outstanding come first. The heading counts them: "2 customers are still waiting. For 9 more, Orders app accepted the event late." It doesn't say "need help", because during a short outage Riya is told to do nothing.
+- **No email in the event?** Then the line shows what there is: the name, the order number, and "No email in the event". Those with the same order number from the same sender share a line. We don't match them to a person with an email by order number, because two senders can both have an order 1042.
+- We read customers from Stripe payments and checkouts and from Shopify orders, and the page says so.
 - Events with no customer in them are one line at the end: "4 delayed events with no customer we could read."
-- **Copy outstanding** copies name, email, order and state for those still outstanding. With nobody outstanding it is disabled and says "Nobody outstanding".
+- **Copy** takes everyone on the list: name, email, order and state, those still outstanding first. For late ones the state says when the event was accepted, with the date, in her own time zone. An apology is written to them too. If the browser refuses to copy, the text appears in a box to copy by hand.
 - It says what it knows and no more: "Accepted means Orders app answered 2xx. It doesn't prove the order was made. This covers events that reached Backstop."
 
 **Why this one.** The brief already asks how many customers were affected. A number doesn't tell Riya whom to write to, and that is what she does next. Other tools can show a payload field in a list; as far as we found, none turns an outage into a list of people with a state for each. That is a belief to test, not a fact.
@@ -516,6 +521,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 22. A message first tried an hour after its alert opened still gets its hour of tries. The end of "overdue" mentions what was turned down.
 23. A 409 after a timeout is tried again, at most 3 times, without holding the lane. Any other 409 needs her at once.
 24. Dismissing works on what needs her or waits, never on what is being sent, also when a worker claims it at the same moment. It clears the headline, counts, alerts and follow-up line, keeps every try, and "Send again" undoes it.
+25. A healed outage and its late customers are there after 6 days and gone after 7, or when the store is emptied. One late event is never "All quiet". The copied list has late customers with the time their event was accepted. A customer without an email is listed by name and order.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

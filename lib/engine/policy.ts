@@ -11,6 +11,8 @@ export const LEASE_SECONDS = 30;
 export const DATABASE_TIMEOUT_MS = 15_000;
 export const FAILURES_TO_HOLD = 3;
 export const EVENTS_TO_HOLD = 2;
+/** How long a healed outage and the customers it delayed stay on record. A weekend, and then some. */
+export const RECORD_DAYS = 7;
 export const OVERDUE_SECONDS = 30 * 60;
 /** An open alert sends another message once its count is this many times what we last said... */
 export const REPEAT_WHEN_TIMES = 2;

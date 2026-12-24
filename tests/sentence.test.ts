@@ -95,8 +95,34 @@ group('the sentence', () => {
 
   test('says when an app that was down is back', () => {
     expect(say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 37 })] })).toMatchObject({
-      tone: 'back', text: 'Orders app is back. Deliveries were on hold from 02:00 to 02:20.', detail: '37 events arrived late in the last 24 hours. Nothing is outstanding.',
+      tone: 'back', text: 'Orders app is back. Deliveries were on hold from 02:00 to 02:20.', detail: '37 events arrived late in the last 7 days. Nothing is outstanding.',
     });
+  });
+
+  test('says when, if a short outage was days ago', () => {
+    const from = 3 * 24 * 3600;
+    expect(say({ apps: [app({ lastHold: { from: ago(from), to: ago(from - 22) }, acceptedLate: 8 })] }).text)
+      .toBe('Orders app is back. Deliveries were on hold for 22 seconds on 03:00.');
+  });
+
+  test('one late event is not "All quiet"', () => {
+    expect(say({ apps: [app({ acceptedLate: 1 })] })).toMatchObject({
+      tone: 'back', text: 'Everything has arrived. 1 event reached Orders app late.', detail: 'That was in the last 7 days. Nothing is outstanding.',
+    });
+    expect(say({ apps: [app({ acceptedLate: 1 }), app({ id: 'b', name: 'Analytics app', acceptedLate: 12 })] })).toMatchObject({
+      text: 'Everything has arrived. 12 events reached Analytics app late.', detail: 'That was in the last 7 days. 1 other app took some events late. Nothing is outstanding.',
+    });
+  });
+
+  test('does not say everything arrived if she dismissed something', () => {
+    expect(say({ apps: [app({ acceptedLate: 1, dismissed: 1 })] }).text).toBe('1 event reached Orders app late.');
+  });
+
+  test('one app being back does not hide what another took late', () => {
+    const back = app({ id: 'b', name: 'Analytics app', lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 4 });
+    expect(say({ apps: [app({ acceptedLate: 1 }), back] }).detail).toBe('4 events arrived late in the last 7 days. 1 other app took some events late. Nothing is outstanding.');
+    expect(say({ apps: [app(), { ...back, acceptedLate: 0 }] }).detail).toBe('Nothing is outstanding.');
+    expect(say({ apps: [app({ acceptedLate: 1 }), { ...back, acceptedLate: 0 }] }).detail).toBe('1 other app took some events late. Nothing is outstanding.');
   });
 
   test('gives a short outage as a length, not as two equal times', () => {
