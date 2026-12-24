@@ -101,6 +101,24 @@ pre {
   font-size: 0.875em;
 }
 
+/* An app's colour is an edge, `box-shadow: var(--edge)`, and never a background: a pink row reads as an error. */
+[data-colour] {
+  --app: var(--white);
+  --edge: inset 0.5rem 0 var(--app), inset calc(0.5rem + 1px) 0 var(--line);
+}
+
+[data-colour='canary'] {
+  --app: var(--canary);
+}
+
+[data-colour='pink'] {
+  --app: var(--pink);
+}
+
+[data-colour='sky'] {
+  --app: var(--sky);
+}
+
 /* Only the next safe action is filled. Everything else is an outline. */
 .button {
   display: inline-flex;

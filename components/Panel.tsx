@@ -185,7 +185,7 @@ interface Setup {
 }
 
 function Connect() {
-  const { api } = useStore();
+  const { api, now } = useStore();
   const { data, error } = useSWR<Setup, Error>(`${api}/setup`, (path: string) => request<Setup>(path), retryOptions);
   if (error) return <p role="alert">{error.message}</p>;
   if (!data) return <p aria-busy="true">Fetching your addresses.</p>;
@@ -213,7 +213,8 @@ function Connect() {
       <section>
         <h3>Where senders should post</h3>
         <p className="small">
-          Anyone who has this workspace&apos;s link can open this page and read the secrets below. Share the link as you would a password.
+          Anyone who has this workspace&apos;s link can open this page and read the secrets on it. Share the link as you would a password.
+          {now?.practice === false && ' Your senders’ own signing secrets aren’t shown. If you lost one, make a new one at the sender.'}
         </p>
         {data.sources.filter((source) => source.kind !== 'custom').map((source) => (
           <div key={source.address} className={styles.pair}>

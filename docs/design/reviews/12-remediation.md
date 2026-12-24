@@ -31,3 +31,17 @@ Each new test was checked by putting the fault back: 29 faults, 29 caught. 16 we
 | The way the test loaded routes may not work on Windows | Accepted. Ordinary imports |
 | Giving up on saving after 2 tries, not 3 | **Not tested.** Either is fine |
 | `room comes back` in `worker.test.ts` fails on a very busy computer | **Not changed.** It is older, and passes otherwise |
+
+## Slice 3: B4, C1
+
+| Finding | Outcome |
+|---|---|
+| The event page showed the sender's signature. With the body, Shopify and GitHub events could be posted again as new ones | Accepted. It says "Hidden" |
+| `new-link` said nothing about what the old link had already given away | Accepted. The command and the README say it: events, the apps' secrets, the receiving addresses |
+| With two buttons, an app's row was a few letters wide on a phone | Accepted. It was there before, and the new edge made it worse |
+| "Each of them shows you its own": GitHub doesn't show a secret again | Accepted. Reworded |
+| Unclear advice about the alert channel, and three smaller ones | Accepted |
+| Changing the Custom address, an app's own secret, or a sender's address | **Not built.** There is no command for these. The README says so |
+| Without colours (Windows high contrast) the edges disappear | **Not changed.** Every app has its name beside it |
+
+The picture on the front page keeps its full sheets: nothing there has a state.

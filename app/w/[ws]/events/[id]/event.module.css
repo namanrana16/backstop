@@ -30,21 +30,11 @@
   align-content: start;
   justify-items: start;
   gap: 0.875rem;
-  padding: 1.25rem;
+  padding: 1.25rem 1.25rem 1.25rem 1.75rem;
   border: 1px solid var(--line);
   margin: 0 -1px -1px 0;
-}
-
-.copy[data-colour='canary'] {
-  background: var(--canary);
-}
-
-.copy[data-colour='pink'] {
-  background: var(--pink);
-}
-
-.copy[data-colour='sky'] {
-  background: var(--sky);
+  background: var(--white);
+  box-shadow: var(--edge);
 }
 
 .copyHead {

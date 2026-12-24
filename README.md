@@ -76,6 +76,7 @@ npm run operator -- list <workspace>                              # the ids the 
 npm run operator -- app-url <workspace> <app> https://...         # the app moved; what waits goes there
 npm run operator -- source-secret <workspace> <source> --secret whsec_...
 npm run operator -- backfill <workspace> <app>                    # events that arrived before any app
+npm run operator -- new-link <workspace>                          # the link got out: the old one stops working at once
 ```
 
 ## Limits on practice stores
@@ -110,7 +111,8 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 **Security**
 
-- **Anyone with a workspace's link can see everything in it, including the signing secrets.** Connect hides them until asked, which only helps against someone looking over your shoulder. There are no accounts, because the brief leaves them out. Alerts carry the link, so whoever can read that channel has it too.
+- **Anyone with a workspace's link can see everything in it, including the secrets your apps check our signature with.** Connect hides those until asked, which only helps against someone looking over your shoulder. It never shows the signing secrets of Stripe, Shopify or GitHub, except in a practice store, where they are made up. There are no accounts, because the brief leaves them out.
+- **Alerts carry the link, so whoever can read that channel has it too.** If a link gets out, `new-link` replaces it. If it got out through the alert channel, change that too, or the next alert gives the new one away. It can't take back what was read before: the events, your apps' secrets and the receiving addresses. The address for Custom events needs no signature, and none of these can be changed yet.
 - Shopify and GitHub sign only the body. Someone who captured a genuine request could send it again under another id, and it would count as a new event. Stripe signs the time as well, so there it stops working after 5 minutes.
 - The connection to the database is encrypted, but the server's certificate isn't checked, because Supabase signs its own.
 

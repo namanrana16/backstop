@@ -151,7 +151,7 @@
 
 .names .copies span {
   align-self: center;
-  padding: 0 0.75rem;
+  padding: 0 0.75rem 0 1.25rem;
 }
 
 /* The heading above the column already says it. A phone has no room for headings. */
@@ -206,21 +206,10 @@
 .copies li {
   display: flex;
   align-items: center;
-  padding: 0 0.75rem;
+  padding: 0 0.75rem 0 1.25rem;
   border-left: 1px solid var(--rule);
+  box-shadow: var(--edge);
   font-size: var(--text-s);
-}
-
-.copies li[data-colour='canary'] {
-  background: var(--canary);
-}
-
-.copies li[data-colour='pink'] {
-  background: var(--pink);
-}
-
-.copies li[data-colour='sky'] {
-  background: var(--sky);
 }
 
 .blank span {
@@ -313,11 +302,9 @@
     display: grid;
     align-content: center;
     min-height: 3.25rem;
-    padding: 0.25rem 0.875rem;
+    padding: 0.25rem 0.875rem 0.25rem 1.25rem;
+    border-left: 0;
     line-height: 1.35;
   }
 
-  .copies li:first-child {
-    border-left: 0;
-  }
 }

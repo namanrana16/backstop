@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { receive } from '@/lib/engine/receive';
+import { findWorkspace } from '@/lib/now';
 import { newSecret, newToken } from '@/lib/workspaces';
 import { operator } from '@/scripts/operator';
 import { json, stripeHeaders } from './engine-helpers';
@@ -69,4 +70,34 @@ test('practice workspaces and unsigned sources cannot be changed by secret rotat
   await run('source', token, 'custom', 'Sender');
   const custom = (await pool.query("select id from sources where kind = 'custom' and workspace_id <> $1", [practice.workspaceId])).rows[0];
   await expect(run('source-secret', token, custom.id, '--secret', newSecret())).rejects.toThrow();
+});
+
+test('a new link replaces the old one at once, and changes nothing else', async () => {
+  const old = await workspace();
+  await run('source', old, 'custom', 'Sender');
+  const other = await workspace();
+  const rest = async () => (await pool.query(`select to_jsonb(w) - 'token' as row from workspaces w order by id`)).rows;
+  const senders = async () => (await pool.query('select token from sources')).rows;
+  const before = [await rest(), await senders()];
+
+  const said = await run('new-link', old);
+  const next = said.match(/\/w\/([0-9a-f]{40})\b/)![1]!;
+  expect(next).not.toBe(old);
+  expect(said.split(next)).toHaveLength(2);
+  expect(said).not.toContain(old);
+  expect(await findWorkspace(pool, old)).toBeUndefined();
+  expect(await findWorkspace(pool, next)).toBeDefined();
+  expect(await findWorkspace(pool, other)).toBeDefined();
+  expect([await rest(), await senders()]).toEqual(before);
+
+  await expect(run('new-link', old)).rejects.toThrow(/no such workspace/);
+  await expect(run('new-link', (await createStore(pool)).token)).rejects.toThrow(/Practice stores/);
+});
+
+test('two new links at the same moment leave one that works, and only its owner is told so', async () => {
+  const old = await workspace();
+  const results = await Promise.allSettled([run('new-link', old), run('new-link', old)]);
+  const told = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value.match(/\/w\/([0-9a-f]{40})/)![1]!] : []));
+  expect(told).toHaveLength(1);
+  expect(await findWorkspace(pool, told[0]!)).toBeDefined();
 });

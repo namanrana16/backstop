@@ -327,7 +327,7 @@ A mode ends by itself 30 minutes after it was set, so nothing keeps failing afte
 
 **The idea: a carbon-copy docket.** A delivery firm's form is filled in once and each party gets a coloured copy. That is what Backstop does: one event, a copy for each app, and a stamp when it is accepted.
 
-- The event is the white copy. Orders app's copies are canary, Analytics app's are pink. An app's colour is a small tab or edge, never a full background.
+- The event is the white copy. Orders app's copies are canary, Analytics app's are pink. An app's colour is a small tab or edge on a white row, never a full background: a pink row reads as an error, and nothing may compete with the mark that says the state. Only the picture on the front page fills whole sheets.
 - Form lines and small field labels, as on a printed form. The follow-up list is the centrepiece: one ruled line per person, stamped with a time when their event is accepted.
 - The sentence is by far the largest thing on the screen. The next safe action is the only filled button.
 - Type: Archivo for everything, its condensed width for field labels, Spline Sans Mono for ids, times and payloads. Tabular figures.
@@ -570,7 +570,13 @@ The workspace link is the only key, so it must not leak, and content from sender
 
 The policy is made in `proxy.ts`, because a nonce has to differ for each request. So every page has to be made on request too, including the one for an address that leads nowhere. On a developer's own computer it also allows eval and inline styles, because the Next.js tools need them. The rest is in `next.config.ts`.
 
-Connect hides signing secrets until asked. **That is only against someone looking over her shoulder.** Whoever has the workspace link can open Connect and read them, and the page says so. Real protection needs accounts, which the brief leaves out.
+Whoever has the workspace link can open Connect. So in a real workspace it never sends out a sender's signing secret: Riya has it from Stripe, and it would let a stranger forge payments. A practice store shows them, because visitors sign their own test events with them.
+
+An app's own secret has nowhere else to be read, so Connect does show it, and hides it until asked. **That is only against someone looking over her shoulder**, and the page says so. Real protection needs accounts, which the brief leaves out.
+
+**An event page says that a request was signed, never the signature.** Shopify and GitHub sign only the body, so body and signature together are enough to post the event again as a new one.
+
+**A link that got out can be replaced.** `new-link` swaps it in one step: from that moment the API answers 404 to the old one, and an open page says within seconds that the workspace is gone. Senders and apps notice nothing. It can't take back what was read before: events, the apps' secrets, and the Custom address, which needs no signature. The command says so. Alerts carry the new link from then on, so if it got out through the channel they go to, that has to change too.
 
 ## 15. API and commands
 
@@ -595,6 +601,7 @@ npm run operator -- workspace "Riya's store"
 npm run operator -- source <workspace> shopify "Shop" --secret ...
 npm run operator -- app <workspace> "Orders" https://... --customers-notice
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
+npm run operator -- new-link <workspace>
 ```
 
 Each prints the address or secret it made. A new app gets events from then on, not old ones. Burst and outage run inside one Vercel function lasting up to 25 s.

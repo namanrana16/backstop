@@ -27,7 +27,7 @@ import { database } from '@/lib/db';
 import { finish } from '@/lib/engine/lane';
 import { receive } from '@/lib/engine/receive';
 import { newSecret, newToken } from '@/lib/workspaces';
-import { claimOne, deliveryOf, drain, reply, startHold, withTrigger } from './engine-helpers';
+import { claimOne, deliveryOf, drain, githubHeaders, reply, shopifyHeaders, startHold, stripeHeaders, withTrigger } from './engine-helpers';
 import { createStore, type Store, useDatabase } from './helpers';
 import { testDatabaseUrl } from './test-database';
 
@@ -238,6 +238,44 @@ test('an error of ours says nothing about how we work', async () => {
 });
 
 describe('links and secrets', () => {
+  // Shopify and GitHub sign only the body, so body and signature together can be posted again as a new event.
+  test("an event shows that it was signed, never the signature", async () => {
+    const store = await createStore(pool);
+    const raw = Buffer.from('{"id":"evt_1"}');
+    for (const [kind, headers] of [
+      ['shopify', shopifyHeaders(store.sources.shopify.secret!, raw, { 'x-shopify-topic': 'orders/paid' })],
+      ['github', githubHeaders(store.sources.github.secret!, raw, { 'x-hub-signature': 'sha1=older', 'x-github-event': 'push' })],
+      ['stripe', stripeHeaders(store.sources.stripe.secret!, raw)],
+    ] as const) {
+      const { body } = await receive(pool, { token: store.sources[kind].token, raw, headers });
+      const of = { ...(await busyStore()), ...store, event: body.id as string };
+      const { text } = await call('GET events/[id]', store.token, of);
+      const shown = JSON.parse(text).headers as Record<string, string>;
+      const signatures = [...headers].filter(([name]) => /signature|hmac/.test(name));
+      expect(signatures.length).toBeGreaterThan(0);
+      for (const [name, value] of signatures) {
+        expect(text).not.toContain(value);
+        expect(shown[name]).toMatch(/^Hidden/);
+      }
+      if (kind === 'shopify') expect(shown['x-shopify-topic']).toBe('orders/paid');
+    }
+  });
+
+  test("a real workspace never gives out its senders' signing secrets, and a practice store does", async () => {
+    const store = await busyStore();
+    const setup = async () => JSON.parse((await call('GET setup', store.token, store)).text) as { sources: { kind: string; secret: string | null }[] };
+    const secrets = (await setup()).sources.map(({ kind, secret }) => [kind, secret]);
+    expect(Object.fromEntries(secrets)).toEqual(Object.fromEntries(Object.entries(store.sources).map(([kind, { secret }]) => [kind, secret])));
+
+    await pool.query('update workspaces set practice = false where id = $1', [store.workspaceId]);
+    const { text } = await call('GET setup', store.token, store);
+    for (const { secret, token } of Object.values(store.sources)) {
+      expect(text).toContain(token);
+      if (secret) expect(text).not.toContain(secret);
+    }
+    expect((await setup()).sources.map(({ secret }) => secret)).toEqual([null, null, null, null]);
+  });
+
   test('can not be guessed: 160 and 256 bits, and none of them from Math.random', async () => {
     const guessable = vi.spyOn(Math, 'random');
     const stores = [await createStore(pool), await createStore(pool)];

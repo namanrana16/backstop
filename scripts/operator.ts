@@ -18,6 +18,7 @@ npm run operator -- list <workspace>
 npm run operator -- app-url <workspace> <app-id> https://...
 npm run operator -- source-secret <workspace> <source-id> --secret <new-secret>
 npm run operator -- backfill <workspace> <app-id>
+npm run operator -- new-link <workspace>
 
 <workspace> is the last part of its address, after /w/.`;
 
@@ -43,6 +44,23 @@ async function addWorkspace(db: pg.Pool, name = "Riya's store") {
   const token = newToken();
   await db.query(`insert into workspaces (token, name, practice) values ($1, $2, false)`, [token, name]);
   return `Open it at ${site}/w/${token}\nAnyone with this address can see everything in it. Keep it like a password.`;
+}
+
+/** For a link that got out. One update, so there is no moment when both work, or neither. */
+async function newLink(db: pg.Pool, workspaceId: string, old: string) {
+  const token = newToken();
+  const { rowCount } = await db.query(`update workspaces set token = $3 where id = $1 and token = $2`, [workspaceId, old, token]);
+  if (!rowCount) throw new Mistake('Somebody else changed this link a moment ago. Use the one they were given.');
+  return `The new address: ${site}/w/${token}
+This command won't show it again. Keep it like a password.
+
+The old one stopped working just now. Nothing else changed, so whoever had it may still know:
+- your events up to now, with the customers in them
+- your apps' signing secrets
+- the receiving addresses. The one for Custom events needs no signature
+
+Alerts carry the new address from now on. If the old one got out through the channel they go to, send them
+somewhere else with the alerts command, using the new link, and then run new-link once more.`;
 }
 
 async function addSource(db: pg.Pool, workspaceId: string, kind: string, name: string | undefined, secret: string | undefined) {
@@ -121,6 +139,7 @@ export async function operator(db: pg.Pool, args: string[]): Promise<string> {
     case 'app': return addApp(db, workspaceId, second, third, values['customers-notice']);
     case 'alerts': return setAlerts(db, workspaceId, second);
     case 'list': return list(db, workspaceId);
+    case 'new-link': return newLink(db, workspaceId, first);
     case 'app-url':
     case 'source-secret':
     case 'backfill': {

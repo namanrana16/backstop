@@ -94,6 +94,13 @@ const toRow = (row: Raw): EventRow => ({
   })),
 });
 
+/**
+ * Shopify and GitHub sign only the body. With the body and its signature, anyone who sees this page could post
+ * the event again under a new id, and we would take it for a new one.
+ */
+const withoutSignatures = (headers: Record<string, string>) => Object.fromEntries(Object.entries(headers).map(([name, value]) =>
+  [name, /signature|hmac/.test(name) ? 'Hidden. Whoever has it can send this event again.' : value]));
+
 export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: string): Promise<EventView | undefined> {
   const { rows } = await pool.query(
     `select e.id, e.type, e.received_at, e.customer_name, e.customer_email, e.order_ref, e.size, e.repeat_count, e.headers,
@@ -122,7 +129,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
     at: event.at.toISOString(),
     size: event.size,
     repeats: event.repeat_count,
-    headers: event.headers,
+    headers: withoutSignatures(event.headers),
     deliveries: deliveries.map((delivery: Raw) => ({
       id: delivery.id,
       appId: delivery.app_id,
