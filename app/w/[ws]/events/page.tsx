@@ -124,6 +124,9 @@ function Events() {
       {chosen && filter.state === 'needs_you' && (
         <SendThese key={[chosen.id, filter.q, filter.from, filter.to].join()} app={chosen} turnedDown={turnedDown} match={{ q: filter.q, from: filter.from, to: filter.to }} refresh={mutate} />
       )}
+      {!filter.app && filter.state === 'needs_you' && events.length > 0 && (
+        <p className={`${styles.hint} small`}>Choose an app to send these again, all at once.</p>
+      )}
       {chosen && filter.state === 'accepted' && events.length > 0 && (
         <p className={`${styles.hint} small`}>
           {chosen.name} said yes to these. We can&apos;t tell if it lost one afterwards. If it did, open that event to send it again.

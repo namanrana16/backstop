@@ -8,7 +8,7 @@ vi.mock('@/components/Shell', () => ({ useStore: () => ({ token: 'store', api: '
 
 const apps = [{ id: 'orders', name: 'Orders app', customersNotice: true }] as AppView[];
 const person = (changes: Partial<Person>): Person => ({
-  key: 'k', email: 'kavya.shah@example.com', name: 'Kavya Shah', orders: ['#1042'], state: 'needs_you', status: 422, acceptedAt: null, app: 'Orders app', events: 1, ...changes,
+  key: 'k', email: 'kavya.shah@example.com', name: 'Kavya Shah', orders: ['#1042'], others: [], state: 'needs_you', status: 422, acceptedAt: null, app: 'Orders app', events: 1, ...changes,
 });
 const render = (followUp: Partial<FollowUp>) =>
   renderToStaticMarkup(createElement(FollowUpList, { apps, followUp: { people: [], outstanding: 0, late: 0, unnamed: 0, ...followUp } }));
@@ -23,6 +23,22 @@ test('with nobody on it there is no table and nothing to copy, but it says what 
 test('late customers can be copied when nobody is outstanding', () => {
   const html = render({ people: [person({ state: 'accepted', acceptedAt: '2026-12-24T03:00:00Z' })], late: 1 });
   expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Copy 1 customer</);
+});
+
+test('another order of the same customer has its own state beside it', () => {
+  expect(render({ people: [person({ others: [{ order: '#1001', state: 'accepted' }] })], outstanding: 1 })).toContain('#1001 accepted late');
+});
+
+test('an event without an order number is not mixed up with an order that is fine', () => {
+  const html = render({ people: [person({ orders: [], others: [{ order: '#1001', state: 'accepted' }] })], outstanding: 1 });
+  expect(html).toContain('An event with no order number');
+  expect(html).toContain('#1001 accepted late');
+});
+
+test('says what happened to late events, not that nobody waits: a new one may be on its way', () => {
+  const html = render({ people: [person({ state: 'accepted', acceptedAt: '2026-12-24T03:00:00Z' })], late: 5 });
+  expect(html).toContain('5 customers&#x27; events were accepted late');
+  expect(html).not.toContain('Nobody');
 });
 
 test('someone without an email is shown by name or order, and searched for by the same', () => {

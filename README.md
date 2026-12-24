@@ -125,8 +125,8 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 **Checked, and not checked**
 
-- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md), [08](docs/design/reviews/08-fixes.md) and [09](docs/design/reviews/09-hardening.md).
-- Only on a test machine: 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
+- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 10](docs/design/reviews/10-send-these-again.md).
+- Only on a test machine: a whole day at a made-up store, with an app's server and our worker switched off in turn (all 162 events reached both apps), the database stopped in the middle of traffic (nothing lost), 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
 - Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.
 
 ## Assumptions

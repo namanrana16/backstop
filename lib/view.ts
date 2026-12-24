@@ -45,7 +45,10 @@ export interface Person {
   key: string;
   email: string | null;
   name: string | null;
+  /** The orders in the state below. */
   orders: string[];
+  /** Their other orders, each with its own state. */
+  others: { order: string; state: Person['state'] }[];
   state: 'needs_you' | 'trying' | 'accepted';
   status: number | null;
   acceptedAt: string | null;

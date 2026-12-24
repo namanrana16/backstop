@@ -126,7 +126,7 @@ function Practice() {
             ))}
           </ol>
         ) : (
-          <p className="small">None yet. One is sent when something needs her, and one when it no longer does.</p>
+          <p className="small">None yet. One is sent when something needs you, and one when it no longer does.</p>
         )}
       </section>
 

@@ -167,7 +167,7 @@ export function sendAllAgain(pool: pg.Pool, workspaceId: string, appId: string, 
 
 /**
  * The part of it that a search and times cover, oldest first. Never what the app accepted: section 5.6 of the spec.
- * Anything turned down after `asOf`, the newest she saw, is left alone. So a second press finds nothing, and
+ * Anything turned down after `asOf`, the newest she saw, is left alone. So no press sends an event twice, and
  * an app that keeps turning things down can't make every press fail.
  */
 export function sendTheseAgain(pool: pg.Pool, workspaceId: string, appId: string, asOf: string, match: EventMatch): Promise<number> {

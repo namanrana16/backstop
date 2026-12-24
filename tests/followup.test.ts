@@ -56,6 +56,21 @@ test('a person shows the worst state of their events', async () => {
   expect((await followUp(pool, store.workspaceId)).people[0]).toMatchObject({ state: 'needs_you', status: 422 });
 });
 
+// Someone would write to her about an order that is fine.
+test('an order the app accepted is never listed as turned down, for a customer with two', async () => {
+  const store = await createStore(pool);
+  await arrive(store, 'payment', KAVYA, 1001);
+  await answer(store.orders, 503);
+  await pool.query(`update deliveries set next_try_at = now()`);
+  await answer(store.orders, 200);
+  await arrive(store, 'payment', KAVYA, 1002);
+  await answer(store.orders, 422);
+  const { people, outstanding } = await followUp(pool, store.workspaceId);
+  expect(outstanding).toBe(1);
+  expect(people).toMatchObject([{ state: 'needs_you', orders: ['#1002'], others: [{ order: '#1001', state: 'accepted' }] }]);
+  expect(asText(people)).toMatch(/\t#1002\tturned down, 422; #1001 accepted late$/);
+});
+
 test('one isolated failure is still listed 6 days later, and gone after a week', async () => {
   const store = await createStore(pool);
   await arrive(store, 'payment');
@@ -212,7 +227,7 @@ test('another store never shows up', async () => {
   expect((await followUp(pool, randomUUID())).people).toEqual([]);
 });
 
-const person = { key: 'a', email: 'a@example.com', name: '=HYPERLINK("x")', orders: ['#1', '#2'], status: 422, acceptedAt: null, app: 'Orders app', events: 1 };
+const person = { key: 'a', email: 'a@example.com', name: '=HYPERLINK("x")', orders: ['#1', '#2'], others: [], status: 422, acceptedAt: null, app: 'Orders app', events: 1 };
 
 test('the copied text has late customers too, with the time their event was accepted', () => {
   const late = { ...person, name: 'Mira Rao', state: 'accepted' as const, acceptedAt: '2026-12-23T21:04:00Z' };

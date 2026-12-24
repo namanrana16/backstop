@@ -25,3 +25,6 @@ export function bytes(size: number): string {
 }
 
 export const milliseconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+/** After the number of another order by the same customer. */
+export const OTHER_ORDER = { needs_you: 'turned down', trying: 'on its way', accepted: 'accepted late' } as const;

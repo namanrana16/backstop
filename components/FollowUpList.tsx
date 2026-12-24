@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { count } from '@/lib/sentence';
 import type { AppView, FollowUp, Person } from '@/lib/view';
+import { OTHER_ORDER } from '@/lib/words';
 import styles from './FollowUpList.module.css';
 import { Button } from './Button';
 import { clock, request, useAction } from './live';
@@ -60,7 +61,8 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
 
 function heading(outstanding: number, late: number): string {
   if (outstanding) return `${count(outstanding, 'customer')} ${outstanding === 1 ? 'is' : 'are'} still waiting`;
-  if (late) return `Nobody is waiting. ${late === 1 ? "1 customer's" : `${late.toLocaleString('en')} customers'`} events were late`;
+  // Not "nobody is waiting": a new event may be on its way, and it only counts here once it is late.
+  if (late) return `${late === 1 ? "1 customer's" : `${late.toLocaleString('en')} customers'`} events were accepted late`;
   return 'No customer to follow up';
 }
 
@@ -115,7 +117,8 @@ function orders(refs: string[]) {
 
 function Line({ person }: { person: Person }) {
   const { token } = useStore();
-  const { name, email, orders: [order] } = person;
+  const { name, email } = person;
+  const order = person.orders[0] ?? person.others[0]?.order;
   return (
     <tr>
       <th scope="row">
@@ -125,7 +128,12 @@ function Line({ person }: { person: Person }) {
         {name && email && <span className="quiet small"><Email address={email} /></span>}
         {!email && <span className="quiet small">No email in the event</span>}
       </th>
-      <td className={styles.orders}>{orders(person.orders)}</td>
+      <td className={styles.orders}>
+        {!person.orders.length && person.others.length > 0 ? 'An event with no order number' : orders(person.orders)}
+        {person.others.slice(0, ORDERS_SHOWN).map(({ order, state }) => (
+          <span key={order} className="quiet small">{order} {OTHER_ORDER[state]}</span>
+        ))}
+      </td>
       <td className={styles.state}>
         {person.state === 'accepted' && person.acceptedAt && <Stamp>Accepted {clock(person.acceptedAt)}</Stamp>}
         {person.state === 'trying' && <Mark state="trying" />}

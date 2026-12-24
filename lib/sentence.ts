@@ -178,7 +178,8 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
 
   const late = apps.filter((app) => app.acceptedLate > 0).sort((a, b) => b.acceptedLate - a.acceptedLate);
   const othersLate = (n: number) => (n > 0 ? ` ${count(n, 'other app')} took some events late.` : '');
-  const back = apps.filter((app) => app.lastHold).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
+  // Its last answer may have been a no, to an event she has since handled herself.
+  const back = apps.filter((app) => app.lastHold && (app.lastStatus ?? 0) >= 200 && app.lastStatus! < 300).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
     const { from, to } = back.lastHold;
     const seconds = secondsBetween(from, to);
@@ -188,7 +189,7 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     return {
       tone: 'back',
       text: `${back.name} is back. Deliveries were on hold ${when}.`,
-      detail: `${back.acceptedLate ? `${count(back.acceptedLate, 'event')} arrived late in the last ${RECORD_DAYS} days.` : ''}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.trim(),
+      detail: `${back.acceptedLate ? `${count(back.acceptedLate, 'event')} ${back.acceptedLate === 1 ? 'was' : 'were'} accepted late in the last ${RECORD_DAYS} days.` : ''}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.trim(),
     };
   }
   if (late[0]) {

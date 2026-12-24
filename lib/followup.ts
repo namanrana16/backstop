@@ -1,6 +1,7 @@
 import type { Db } from './db';
 import { RECORD_DAYS } from './engine/policy';
 import type { FollowUp, Person } from './view';
+import { OTHER_ORDER } from './words';
 
 // Section 6 of the spec: customers Riya may need to write to.
 
@@ -34,7 +35,7 @@ interface Row {
   outstanding: number;
   late: number;
   unnamed: number;
-  people: (Omit<Person, 'orders' | 'acceptedAt'> & { orders: string[] | null; accepted_at: string | null })[];
+  people: (Omit<Person, 'orders' | 'others' | 'acceptedAt'> & { orders: Person['others'] | null; accepted_at: string | null })[];
 }
 
 export async function followUp(db: Db, workspaceId: string, limit: number | null = 100): Promise<FollowUp> {
@@ -43,7 +44,8 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
      people as (
        select key, max(email) as email,
               (array_agg(name order by received_at desc) filter (where name is not null))[1] as name,
-              array_agg(distinct order_ref) filter (where order_ref is not null) as orders,
+              json_agg(json_build_object('order', order_ref, 'state', case when state in ('needs_you', 'accepted') then state else 'trying' end)
+                order by order_ref) filter (where order_ref is not null) as orders,
               case when bool_or(state = 'needs_you') then 'needs_you'
                    when bool_or(state <> 'accepted') then 'trying' else 'accepted' end as state,
               count(*)::int as events, max(accepted_at) as accepted_at, max(received_at) as latest,
@@ -68,7 +70,7 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
       key: row.key,
       email: row.email,
       name: row.name,
-      orders: row.orders ?? [],
+      ...sortOrders(row.orders ?? [], row.state),
       state: row.state,
       status: row.status,
       acceptedAt: row.accepted_at,
@@ -76,6 +78,19 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
       events: row.events,
     })),
   };
+}
+
+const WORST_FIRST: Person['state'][] = ['needs_you', 'trying', 'accepted'];
+
+/** An order counts once, in its worst state. Those in the person's own state go first, so a good one never looks bad. */
+function sortOrders(all: Person['others'], state: Person['state']): Pick<Person, 'orders' | 'others'> {
+  const seen = new Map<string, Person['state']>();
+  for (const { order, state: its } of all) {
+    const before = seen.get(order);
+    if (!before || WORST_FIRST.indexOf(its) < WORST_FIRST.indexOf(before)) seen.set(order, its);
+  }
+  const orders = [...seen].map(([order, its]) => ({ order, state: its }));
+  return { orders: orders.filter((one) => one.state === state).map((one) => one.order), others: orders.filter((one) => one.state !== state) };
 }
 
 /** Always with the date, because the text is read somewhere else and later. */
@@ -90,8 +105,9 @@ function when(iso: string, timeZone?: string): string {
 }
 
 function stateWords(person: Person, timeZone?: string): string {
-  if (person.state === 'needs_you') return person.status ? `turned down, ${person.status}` : 'turned down';
-  if (person.state === 'trying') return 'still trying';
+  const others = person.others.map(({ order, state }) => `; ${order} ${OTHER_ORDER[state]}`).join('');
+  if (person.state === 'needs_you') return `${person.status ? `turned down, ${person.status}` : 'turned down'}${others}`;
+  if (person.state === 'trying') return `still trying${others}`;
   return person.acceptedAt ? `accepted late, ${when(person.acceptedAt, timeZone)}` : 'accepted late';
 }
 
