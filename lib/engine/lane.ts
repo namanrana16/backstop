@@ -43,6 +43,7 @@ export interface Answer {
 
 interface App {
   id: string;
+  practice: boolean;
   held: boolean;
   held_seconds: number;
   probe_due: boolean;
@@ -64,8 +65,11 @@ export async function appsWithWork(pool: pg.Pool): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-/** Takes up to `max` deliveries to send now. While the app is held that is at most one probe. */
-export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT): Promise<Claimed[]> {
+/**
+ * Takes up to `max` deliveries to send now. While the app is held that is at most one probe.
+ * `hasRoom` is asked about each event of a practice app, by size, before it is loaded.
+ */
+export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT, hasRoom: (size: number) => boolean = () => true): Promise<Claimed[]> {
   return transaction(pool, async (db) => {
     const app = await lockApp(db, appId);
     // Checked under the lock: a turn already running would otherwise ignore "slow down".
@@ -75,13 +79,12 @@ export function claim(pool: pg.Pool, appId: string, max = MAX_IN_FLIGHT): Promis
     const room = app.held ? Number(inFlight === 0) : Math.min(max, MAX_IN_FLIGHT - inFlight);
     if (room <= 0) return [];
 
-    const chosen = await choose(db, app, room);
-    if (app.held) {
-      if (!chosen.length) await endHold(db, appId);
-      // Never null. If this worker dies, the next probe still comes.
-      else await setNextProbe(db, appId, LEASE_SECONDS);
-    }
+    const due = await choose(db, app, room);
+    if (app.held && !due.length) await endHold(db, appId);
+    const chosen = app.practice ? due.filter(({ size }) => hasRoom(size)) : due;
     if (!chosen.length) return [];
+    // Never null. If this worker dies, the next probe still comes.
+    if (app.held) await setNextProbe(db, appId, LEASE_SECONDS);
     return startAttempts(db, chosen, app.held);
   });
 }
@@ -216,7 +219,7 @@ export function emptyStore(pool: pg.Pool, workspaceId: string): Promise<void> {
  */
 async function lockApp(db: pg.PoolClient, appId: string): Promise<App | undefined> {
   const { rows } = await db.query<App>(
-    `select id, held_at is not null as held, coalesce(extract(epoch from now() - held_at), 0)::float as held_seconds,
+    `select id, practice_mode is not null as practice, held_at is not null as held, coalesce(extract(epoch from now() - held_at), 0)::float as held_seconds,
             coalesce(next_probe_at <= now(), false) as probe_due, coalesce(resume_after > now(), false) as told_to_wait,
             last_accepted_at, last_result
      from apps where id = $1 for no key update`,
@@ -238,16 +241,17 @@ async function countInFlight(db: pg.PoolClient, appId: string): Promise<number> 
   return rows[0]!.count;
 }
 
-interface Chosen { id: string; next_kind: AttemptKind }
+interface Chosen { id: string; next_kind: AttemptKind; size: number }
 
 /** Due deliveries, oldest first. For a held app, whichever was tried longest ago, due or not. */
 async function choose(db: pg.PoolClient, app: App, room: number): Promise<Chosen[]> {
   const abandoned = `(state = 'sending' and lease_until < now())`;
+  const size = `(select e.size from events e where e.id = d.event_id) as size`;
   const { rows } = await db.query<Chosen>(
     app.held
-      ? `select id, next_kind from deliveries where app_id = $1 and (state = 'waiting' or ${abandoned})
+      ? `select id, next_kind, ${size} from deliveries d where app_id = $1 and (state = 'waiting' or ${abandoned})
          order by last_tried_at nulls first, created_at, id limit $2`
-      : `select id, next_kind from deliveries where app_id = $1 and ((state = 'waiting' and next_try_at <= now()) or ${abandoned})
+      : `select id, next_kind, ${size} from deliveries d where app_id = $1 and ((state = 'waiting' and next_try_at <= now()) or ${abandoned})
          order by created_at, id limit $2`,
     [app.id, room],
   );

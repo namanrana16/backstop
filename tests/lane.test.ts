@@ -391,6 +391,18 @@ describe('during a hold', () => {
     expect(await claim(pool, store.orders)).toHaveLength(2);
   });
 
+  test('a held app with no room for its probe stays held, and is asked again', async () => {
+    const store = await createStore(pool);
+    await startHold(pool, store);
+    await elapse(pool, 15);
+    const before = await appRow(pool, store.orders);
+    expect(await claim(pool, store.orders, 5, () => false)).toEqual([]);
+    const after = await appRow(pool, store.orders);
+    expect(after.held_at).toEqual(before.held_at);
+    expect(after.next_probe_at).toEqual(before.next_probe_at);
+    expect(await claim(pool, store.orders)).toHaveLength(1);
+  });
+
   test('a worker that dies during a probe does not leave the lane held for ever', async () => {
     const store = await createStore(pool);
     await startHold(pool, store);

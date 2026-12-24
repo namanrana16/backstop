@@ -57,6 +57,7 @@ async function checkDatabases() {
     if (!url) report('fix', name, 'Not set. Add it to .env.local');
     else await checkDatabase(name, url);
   }
+  report(process.env.VISITOR_SALT ? 'ok' : 'later', 'VISITOR_SALT', process.env.VISITOR_SALT ? 'Set' : 'Not set. The live site needs it. See .env.example');
   const [site, worker, test] = urls.map(([, url]) => url);
   const { sameDatabase } = await import('../lib/connection.mjs');
   if (test && [site, worker].some((live) => live && sameDatabase(test, live))) {

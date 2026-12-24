@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { sweepAlerts } from '../lib/engine/alerts';
 import { appsWithWork, claim, finish, type Answer, type Claimed } from '../lib/engine/lane';
+import { PracticeMemory } from '../lib/engine/memory';
 import { sendMessages } from '../lib/engine/messages';
 import { MAX_STARTS_PER_SECOND } from '../lib/engine/policy';
 import { send } from '../lib/engine/send';
@@ -10,6 +11,9 @@ const LONGEST_PAUSE_MS = 30_000;
 /** Longer than a request may take, shorter than Railway waits before killing us. */
 const STOP_WITHIN_MS = 12_000;
 
+/** Only practice apps have no address of their own. */
+const practiceBytes = (delivery: Claimed) => (delivery.url === null ? delivery.body.length : 0);
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Section 13 of the spec: one loop, once a second. */
@@ -18,6 +22,7 @@ export class Worker {
   private readonly turns = new Map<string, Promise<void>>();
   private messages: Promise<void> | null = null;
   private lastHour = 0;
+  private readonly memory = new PracticeMemory();
 
   constructor(
     private readonly pool: pg.Pool,
@@ -72,7 +77,7 @@ export class Worker {
     while (!this.stopping) {
       starts = starts.filter((time) => time > performance.now() - 1_000);
       const allowed = MAX_STARTS_PER_SECOND - starts.length;
-      const claimed = allowed > 0 ? await claim(this.pool, appId, allowed) : [];
+      const claimed = allowed > 0 ? await this.claim(appId, allowed) : [];
       for (const delivery of claimed) {
         starts.push(performance.now());
         const request = this.deliver(delivery).finally(() => inFlight.delete(request));
@@ -85,8 +90,28 @@ export class Worker {
     await Promise.all(inFlight);
   }
 
+  /** Room is taken as each event is chosen, and given back here for any that weren't claimed after all. */
+  private async claim(appId: string, max: number): Promise<Claimed[]> {
+    let taken = 0;
+    let claimed: Claimed[] = [];
+    try {
+      claimed = await claim(this.pool, appId, max, (size) => {
+        if (!this.memory.take(size)) return false;
+        taken += size;
+        return true;
+      });
+      return claimed;
+    } finally {
+      this.memory.give(taken - claimed.reduce((sum, delivery) => sum + practiceBytes(delivery), 0));
+    }
+  }
+
   private async deliver(delivery: Claimed): Promise<void> {
-    await this.record(delivery, await send(delivery, this.publicUrl));
+    try {
+      await this.record(delivery, await send(delivery, this.publicUrl));
+    } finally {
+      this.memory.give(practiceBytes(delivery));
+    }
   }
 
   /** The answer is worth a few tries to save: losing it means sending the event twice. */

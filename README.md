@@ -44,13 +44,14 @@ npm test                   # wipes the test database
 | `DATABASE_URL_DIRECT` | Worker, migrations, operator command | The same database. On Supabase, the session pooler, port 5432 |
 | `TEST_DATABASE_URL` | Tests | A different database, which tests empty |
 | `PUBLIC_URL` | Site, worker | The site's public address, without a slash at the end |
+| `VISITOR_SALT` | Site | Any long random text. Lets us limit practice stores per visitor and keep only a hash of their address. If it is missing the limit still works, but less strictly |
 
 ## Deploy it
 
 Keep the three in the same part of the world: every delivery makes several trips to the database.
 
 1. **Supabase:** create the project. Turn off the Data API, which we don't use. Row security is on for every table as a second lock.
-2. **Vercel:** import the repo. Set `DATABASE_URL` and `PUBLIC_URL`, and set the function region near the database.
+2. **Vercel:** import the repo. Set `DATABASE_URL`, `PUBLIC_URL` and `VISITOR_SALT`, and set the function region near the database.
 3. **Railway:** a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT` and `PUBLIC_URL`.
 
 The site says "Deliveries are paused on our side" until the worker is running.
@@ -69,6 +70,19 @@ npm run operator -- app-url <workspace> <app> https://...         # the app move
 npm run operator -- source-secret <workspace> <source> --secret whsec_...
 npm run operator -- backfill <workspace> <app>                    # events that arrived before any app
 ```
+
+## Limits on practice stores
+
+The live site runs on free hosting and anyone can use it, so practice stores have limits that keep the load manageable. They are a choice, not a fault. An operator's workspace has none of them.
+
+| Limit | What you see |
+|---|---|
+| 5,000 events or 5 MB a store | "This practice store is full." Press "Start over" |
+| 10 stores in 24 hours from one internet connection | A message to go back to one of yours. People in the same office share the 10 |
+| 100 stores in 10 minutes, from everyone | A message to try again in a few minutes |
+| 50 MB in all the stores opened from one connection | New events there are refused until you press "Start over" in one of them |
+| 300 MB in all practice stores together | New practice events are refused until space is freed |
+| 64 MB of practice events being sent at once | Large practice events may wait a few seconds for their turn when several visitors send them together. Nothing is lost, and ordinary ones aren't held up |
 
 ## Known problems
 

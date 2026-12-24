@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { openPool } from '@/lib/db';
 import { claim, emptyStore, finish } from '@/lib/engine/lane';
-import { DATABASE_TIMEOUT_MS } from '@/lib/engine/policy';
+import { ALL_PRACTICE_BYTES, DATABASE_TIMEOUT_MS, PRACTICE_BYTES } from '@/lib/engine/policy';
+import { randomSample } from '@/lib/practice/payloads';
+import { adapters } from '@/lib/sources';
 import { receive } from '@/lib/engine/receive';
 import type { SourceKind } from '@/lib/types';
 import {
@@ -122,7 +124,7 @@ describe('saving an event', () => {
     const { rows } = await pool.query('select app_id, state, delayed from deliveries order by app_id');
     expect(rows).toEqual([store.orders, store.analytics].sort().map((app_id) => ({ app_id, state: 'waiting', delayed: false })));
     const workspace = (await pool.query('select used_events, used_bytes::int from workspaces')).rows[0];
-    expect(workspace).toEqual({ used_events: 1, used_bytes: raw.length });
+    expect(workspace).toEqual({ used_events: 1, used_bytes: expect.any(Number) });
     expect((await sourceRow(store, 'custom')).last_good_at).not.toBeNull();
   });
 
@@ -342,6 +344,8 @@ describe('type and customer', () => {
 });
 
 describe('limits', () => {
+  /** What `custom` costs: body {}, headers {}, a made-up id ("none:" and a uuid) and the type "custom". */
+  const EMPTY = 2 + 2 + 41 + 6;
   const custom = (store: Store) => post(store, 'custom', json({}));
   const usage = async () => (await pool.query('select practice_bytes::int, seen_at from worker_status')).rows[0];
 
@@ -359,36 +363,37 @@ describe('limits', () => {
     const results = await Promise.all(Array.from({ length: 8 }, () => custom(store)));
     expect(results.map((r) => r.status).sort()).toEqual([200, ...Array(7).fill(429)]);
     expect((await pool.query('select used_events, used_bytes::int from workspaces')).rows[0])
-      .toEqual({ used_events: 5000, used_bytes: 2 });
+      .toEqual({ used_events: 5000, used_bytes: EMPTY });
     expect(await count(pool, 'events')).toBe(1);
     expect(await count(pool, 'deliveries')).toBe(2);
-    expect(await usage()).toEqual({ practice_bytes: 2, seen_at: null });
+    expect(await usage()).toEqual({ practice_bytes: EMPTY, seen_at: null });
   });
 
   test('the new body must fit, and a repeat still gets 200 at both limits', async () => {
     const store = await createStore(pool);
-    await pool.query('update workspaces set used_events = 4999, used_bytes = 104857598');
-    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), 314572798)');
     const headers = new Headers({ 'idempotency-key': 'last' });
+    const cost = '{}'.length + '{"idempotency-key": "last"}'.length + 'last'.length + 'custom'.length;
+    await pool.query('update workspaces set used_events = 4999, used_bytes = $1', [PRACTICE_BYTES - cost]);
+    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), $1)', [ALL_PRACTICE_BYTES - cost]);
     expect((await post(store, 'custom', json({ n: 1 }), headers)).status).toBe(429);
     const first = await post(store, 'custom', json({}), headers);
     expect(first).toMatchObject({ status: 200, body: { repeat: false } });
     expect(await post(store, 'custom', json({ n: 2 }), headers))
       .toEqual({ status: 200, body: { id: first.body.id, repeat: true } });
     expect((await eventRows()).map((e) => e.repeat_count)).toEqual([1]);
-    expect((await usage()).practice_bytes).toBe(314572800);
+    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES);
   });
 
   test('two stores cannot both spend the last bytes, even without a worker', async () => {
     const stores = [await createStore(pool), await createStore(pool)];
-    await pool.query('insert into worker_status (practice_bytes) values (314572797)');
+    await pool.query('insert into worker_status (practice_bytes) values ($1)', [ALL_PRACTICE_BYTES - 2 * EMPTY + 1]);
     const results = await Promise.all(stores.map(custom));
     expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
     const rejected = stores[results.findIndex((r) => r.status === 429)]!;
     expect((await sourceRow(rejected, 'custom')).last_good_at).toBeNull();
     expect((await pool.query('select used_events, used_bytes::int from workspaces where id = $1', [rejected.workspaceId])).rows[0])
       .toEqual({ used_events: 0, used_bytes: 0 });
-    expect((await usage()).practice_bytes).toBe(314572799);
+    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES - EMPTY + 1);
     expect(await count(pool, 'events')).toBe(1);
     expect(await count(pool, 'deliveries')).toBe(2);
   });
@@ -398,16 +403,16 @@ describe('limits', () => {
     const b = await createStore(pool);
     await custom(a);
     await custom(b);
-    expect((await usage()).practice_bytes).toBe(4);
+    expect((await usage()).practice_bytes).toBe(2 * EMPTY);
     await emptyStore(pool, a.workspaceId);
-    expect((await usage()).practice_bytes).toBe(2);
+    expect((await usage()).practice_bytes).toBe(EMPTY);
     await pool.query('delete from workspaces where id = $1', [b.workspaceId]);
     expect((await usage()).practice_bytes).toBe(0);
   });
 
   test.each([
     ['used_events', 4999, 200], ['used_events', 5000, 429],
-    ['used_bytes', 99_000_000, 200], ['used_bytes', 104_857_599, 429], ['used_bytes', 104_857_600, 429],
+    ['used_bytes', 5_000_000, 200], ['used_bytes', PRACTICE_BYTES - 1, 429], ['used_bytes', PRACTICE_BYTES, 429],
   ])('a practice workspace with %s at %i answers %i', async (column, used, status) => {
     const store = await createStore(pool);
     await pool.query(`update workspaces set ${column} = $1`, [used]);
@@ -419,6 +424,30 @@ describe('limits', () => {
     const store = await createStore(pool);
     await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), $1)', [bytes]);
     expect((await custom(store)).status).toBe(status);
+  });
+
+  test('headers count, and so does everything else the sender chose', async () => {
+    const store = await createStore(pool);
+    for (let n = 0; n < 3; n += 1) {
+      const headers = new Headers({ 'x-shopify-note': 'x'.repeat(30_000), 'idempotency-key': `key-${n}` });
+      expect((await post(store, 'custom', json({}), headers)).status).toBe(200);
+    }
+    const { rows } = await pool.query('select used_bytes::int, (select sum(size)::int from events) as bodies from workspaces');
+    expect(rows[0].used_bytes).toBeGreaterThan(90_000);
+    expect((await usage()).practice_bytes).toBe(rows[0].used_bytes);
+    // What the pages call the size of an event is still the size of its body.
+    expect(rows[0].bodies).toBe(6);
+  });
+
+  test('100 sample events fit in a store ten times over', async () => {
+    const store = await createStore(pool);
+    for (let n = 0; n < 100; n += 1) {
+      const { source, body, ...details } = randomSample();
+      const raw = Buffer.from(body);
+      const headers = new Headers({ 'content-type': 'application/json', ...adapters[source].sign(raw, store.sources[source].secret, new Date(), details) });
+      expect((await post(store, source, raw, headers)).status).toBe(200);
+    }
+    expect((await usage()).practice_bytes).toBeLessThan(PRACTICE_BYTES / 10);
   });
 
   test("an operator's workspace has neither limit", async () => {

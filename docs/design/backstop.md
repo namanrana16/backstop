@@ -304,7 +304,7 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 
 | Table | Columns |
 |---|---|
-| `workspaces` | id, token (unique), name, practice (bool), alert_url, used_events, used_bytes, last_seen_at, created_at |
+| `workspaces` | id, token (unique), name, practice (bool), visitor, alert_url, used_events, used_bytes, last_seen_at, created_at |
 | `sources` | id, workspace_id, kind, name, token (unique), secret, last_good_at, bad_signatures, bad_signature_at, too_large, too_large_at |
 | `apps` | id, workspace_id, name, url, signing_secret, colour, customers_notice, practice_mode, practice_until, held_at (null when not held), failures_in_a_row, next_probe_at, last_accepted_at, last_status, last_result, resume_after |
 | `events` | id, workspace_id, source_id, dedupe_key, type, received_at, headers (`jsonb`), body (`bytea`), size, repeat_count, customer_name, customer_email, order_ref. Unique (source_id, dedupe_key). Index (workspace_id, received_at desc) |
@@ -328,7 +328,19 @@ Nine tables. Ids are `uuid`. Times are `timestamptz`, always set by the database
 
 Keep only useful headers: content type, user agent, and the sender's own. Never cookies or authorization.
 
-A practice workspace takes 5,000 events or 100 MB, then answers 429 with a plain reason. All of them answer 429 once they hold 300 MB together, which leaves room to finish what was accepted. (Not the size of the database: that doesn't shrink when events are deleted, so four full stores could have blocked everyone for good.) At most 500 practice stores open an hour. An operator's workspace has neither limit and is never deleted.
+**Practice stores are for strangers, and run on free hosting, so each limit below exists to keep one visitor from spoiling it for the next.** An operator's workspace has none of them and is never deleted.
+
+| Limit | Why this number |
+|---|---|
+| 5,000 events or 5 MB a store, then 429 with a plain reason | 100 sample events come to about 0.4 MB. One event of 4 MB still fits |
+| 300 MB in all stores together, then 429 | Leaves room in a 500 MB database to finish what was accepted. Not the size of the database, which doesn't shrink when events are deleted |
+| 10 stores a visitor in 24 hours, and 50 MB in all of theirs together | Stores last a week, so ten a day alone would let one visitor collect 60 and fill the 300 MB. With both it takes six |
+| 100 stores in 10 minutes, from everyone | A flood from many addresses can keep others out for 10 minutes after it stops, not an hour |
+| 64 MB of events on their way at once, in the worker | Section 13 |
+
+What counts is everything of the sender's that we store: body, headers, id, type and customer. A sender chooses all of them.
+
+A visitor is the address in `x-forwarded-for`, which Vercel sets itself so that it can't be made up. We keep only a hash of it, keyed with `VISITOR_SALT`. Without the key an address could be found by trying all of them. If the salt isn't set, each copy of the site makes up its own, so the limit is looser but still holds no address. With no such header, as on your own computer, only the other limits apply. People behind one office connection share an address, and so share the 10.
 
 | Sender | Header | Check |
 |---|---|---|
@@ -350,7 +362,7 @@ Type is the body's `type` for Stripe, `X-Shopify-Topic`, `X-GitHub-Event`, and `
 
 One process, one loop, once a second:
 
-1. Update the heartbeat. Once a minute also add up what the practice workspaces hold.
+1. Update the heartbeat.
 2. Ask in one query which apps have work: not held, with a due delivery (waiting and due, or sending with an expired lease); or held, with `next_probe_at` passed. Skip apps inside `resume_after`.
 3. Start a turn for each, without waiting for the others. An app whose last turn is still running is skipped.
 4. Close turned-down alerts with nothing left behind them. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes.
@@ -365,6 +377,8 @@ The other end may not notice. A database that has heard nothing would keep the t
 A query we gave up on may still have been committed. Nothing is lost. A claim runs out with its lease, and the timeline then says we stopped before hearing back, though nothing was sent. A repeated finish only settles its own attempt. A sender that heard 503 sends the event again, and its id marks the repeat. A Custom sender that gives no `Idempotency-Key` gets two events that way.
 
 **A turn** claims, sends, and claims again whenever a request finishes and at least once a second, until nothing is due and nothing is in flight. It starts at most 10 requests a second.
+
+**Practice events share one limit in the worker, and nothing else does.** Lanes don't share limits, so that one app can't slow another. Practice stores are the exception, because strangers can open any number of them: 150 deliveries of 4 MB at once took 1.4 GB, and the worker's host allows 1 GB. So all practice events being sent at one time add up to at most 64 MB. Events over 100 KB may use only the first 48 MB, which keeps room for ordinary ones in other lanes. What doesn't fit stays `waiting` and is asked about again a second later, with no try used up. An operator's workspace isn't counted and never waits for this.
 
 **Claim**, one transaction:
 
@@ -482,6 +496,8 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 16. The receiving route itself answers 200, 401, 404, 413 and 503, and its 200 comes only after the commit.
 17. Messages about an operator's workspace go to its own address, never to the practice inbox. With no address set, nothing is sent.
 18. Event types named like built-in properties, and JSON nested 20,000 deep, show like any other. A page that throws shows a way back.
+19. A visitor's 11th store in a day is refused, however fast they press, and another visitor's first isn't. Headers count towards a store's limit. One visitor filling every store they can open, for a week, leaves room for a stranger's.
+20. The worker never holds more than 64 MB of practice events. Large ones waiting for room don't hold up small ones in other lanes or an operator's workspace, and a held app isn't released because there was no room to probe it.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

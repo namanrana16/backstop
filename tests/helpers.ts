@@ -25,8 +25,10 @@ export function useDatabase(): pg.Pool {
   return pool;
 }
 
-export async function createStore(pool: pg.Pool): Promise<Store> {
-  const token = await createPracticeStore(pool);
+export const createStore = async (pool: pg.Pool): Promise<Store> => storeOf(pool, await createPracticeStore(pool));
+
+/** The ids and secrets of a practice store that is already open. */
+export async function storeOf(pool: pg.Pool, token: string): Promise<Store> {
   const { rows: sources } = await pool.query(
     `select s.*, w.id as workspace from sources s join workspaces w on w.id = s.workspace_id where w.token = $1`, [token]);
   const { rows: apps } = await pool.query(

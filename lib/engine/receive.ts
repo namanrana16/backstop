@@ -3,12 +3,9 @@ import type pg from 'pg';
 import { adapters } from '../sources';
 import type { Description } from '../sources/types';
 import type { SourceKind } from '../types';
+import { ALL_PRACTICE_BYTES, PRACTICE_BYTES, PRACTICE_EVENTS } from './policy';
 
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
-const PRACTICE_EVENTS = 5_000;
-const PRACTICE_BYTES = 100 * 1024 * 1024;
-/** All practice stores together. Leaves room in a 500 MB database to finish what was accepted. */
-const ALL_PRACTICE_BYTES = 300 * 1024 * 1024;
 
 export interface ReceiveRequest {
   token: string;
@@ -33,6 +30,7 @@ interface Source {
 const FULL: Record<string, string> = {
   BS001: 'This practice store is full. Press "Start over" to empty it.',
   BS002: 'There is no room for more practice events right now. Try again later.',
+  BS003: 'The practice stores opened from your connection are full together. Press "Start over" in one of them.',
 };
 
 /**
@@ -113,7 +111,7 @@ function keptHeaders(headers: Headers): Record<string, string> {
   return Object.fromEntries([...headers].filter(([name]) => KEPT_HEADERS.test(name)));
 }
 
-/** One call, so that no lock waits for the network. All of it is saved, or none: migrations/005_save_event.sql. */
+/** One call, so that no lock waits for the network. All of it is saved, or none: migrations/007_practice_limits.sql. */
 async function save(pool: pg.Pool, source: Source, { raw, headers }: ReceiveRequest, event: Description) {
   const { rows } = await pool.query<{ id: string; repeat: boolean }>(
     `select id, repeat from save_event($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,

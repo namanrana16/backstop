@@ -53,3 +53,22 @@ export function slowDownSeconds(retryAfter: string | null, now: Date): number {
   if (Number.isNaN(seconds)) return DEFAULT_SLOW_DOWN;
   return Math.min(LONGEST_SLOW_DOWN, Math.max(1, Math.ceil(seconds)));
 }
+
+// Practice stores: section 12 of the spec has the reasons. An operator's workspace has none of these limits.
+
+const MB = 1024 * 1024;
+export const PRACTICE_EVENTS = 5_000;
+/** One store. 100 sample events take about 0.4 MB, and one event of the largest size still fits. */
+export const PRACTICE_BYTES = 5 * MB;
+/** All stores together. Leaves room in a 500 MB database to finish what was accepted. */
+export const ALL_PRACTICE_BYTES = 300 * MB;
+/** Their stores together also hold at most ten times PRACTICE_BYTES (migration 007), so 50 of those 300 MB. */
+export const STORES_PER_VISITOR_A_DAY = 10;
+/** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */
+export const STORES_PER_WINDOW = 100;
+export const STORES_WINDOW_MINUTES = 10;
+/** Practice events the worker may be sending at once. It takes about twice this in memory, and has 1 GB. */
+export const PRACTICE_BYTES_IN_FLIGHT = 64 * MB;
+/** The part of it that large events may use. The rest is for ordinary ones. */
+export const LARGE_PRACTICE_BYTES_IN_FLIGHT = 48 * MB;
+export const LARGE_EVENT_BYTES = 100 * 1024;

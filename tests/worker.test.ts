@@ -4,10 +4,10 @@ import type pg from 'pg';
 import { afterEach, describe, expect, test } from 'vitest';
 import { openPool, transaction } from '@/lib/db';
 import { claim } from '@/lib/engine/lane';
-import { MAX_IN_FLIGHT, TIMEOUT_MS } from '@/lib/engine/policy';
+import { LARGE_PRACTICE_BYTES_IN_FLIGHT, MAX_IN_FLIGHT, TIMEOUT_MS } from '@/lib/engine/policy';
 import { Worker } from '@/worker/worker';
 import {
-  attemptsOf, count, cuttable, deliveriesOf, deliveryOf, drain, json, secondsAhead, sendEvent, sendEvents,
+  attemptsOf, count, cuttable, deliveriesOf, deliveryOf, drain, json, secondsAhead, sendEvent, sendEvents, withTrigger,
 } from './engine-helpers';
 import { createStore, useDatabase } from './helpers';
 import { testDatabaseUrl } from './test-database';
@@ -30,6 +30,12 @@ afterEach(async () => {
 
 /** Gives an app a real address that answers with `handler`. Returns how many requests have reached it. */
 async function serve(appId: string, handler: RequestListener): Promise<() => number> {
+  const { address, requests } = await listen(handler);
+  await pool.query('update apps set practice_mode = null, url = $2 where id = $1', [appId, `${address}/hook`]);
+  return requests;
+}
+
+async function listen(handler: RequestListener) {
   let requests = 0;
   const server = createServer((request, response) => {
     requests += 1;
@@ -37,16 +43,14 @@ async function serve(appId: string, handler: RequestListener): Promise<() => num
   });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  await pool.query('update apps set practice_mode = null, url = $2 where id = $1',
-    [appId, `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`]);
-  return () => requests;
+  return { address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests: () => requests };
 }
 
 const answers = (status: number, headers = {}): RequestListener => (_, response) => response.writeHead(status, headers).end();
 const hangs: RequestListener = () => {};
 
-function start(db: pg.Pool = pool): Worker {
-  const worker = new Worker(db, NO_SITE);
+function start(db: pg.Pool = pool, site = NO_SITE): Worker {
+  const worker = new Worker(db, site);
   workers.push({ worker, running: worker.run() });
   return worker;
 }
@@ -144,6 +148,53 @@ describe('delivering', () => {
     await sendEvent(pool, store);
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     expect(requests()).toBe(1);
+  });
+});
+
+describe('what practice events may take up in memory', () => {
+  const MB = 1024 * 1024;
+  const sendingBytes = async () => (await pool.query(
+    `select coalesce(sum(e.size), 0)::int as bytes from deliveries d join events e on e.id = d.event_id where d.state = 'sending'`)).rows[0].bytes;
+
+  test('large ones wait for room, and hold up neither small ones nor an operator', async () => {
+    const small = await createStore(pool);
+    // Every large event's app hangs. The small store's apps answer.
+    const { address } = await listen((request, response) => {
+      if (request.url!.endsWith(small.orders) || request.url!.endsWith(small.analytics)) response.end('ok');
+    });
+    const large = await Promise.all(Array.from({ length: 8 }, () => createStore(pool)));
+    for (const store of large) await sendEvent(pool, store, Buffer.alloc(4 * MB - 100, 'a'));
+    start(pool, address);
+    await eventually('the room for large events is full', 8_000, async () => (await sendingBytes()) > 44 * MB);
+
+    const real = await createStore(pool);
+    await pool.query('update workspaces set practice = false where id = $1', [real.workspaceId]);
+    for (const app of [real.orders, real.analytics]) await serve(app, answers(200));
+    await sendEvent(pool, real, Buffer.alloc(4 * MB - 100, 'a'));
+    await sendEvent(pool, small);
+    await eventually('the operator and the small store are served', 4_000, async () =>
+      (await Promise.all([real.orders, real.analytics, small.orders, small.analytics].map((app) => inState(app, 'accepted')))).every((n) => n === 1));
+    expect(await sendingBytes()).toBeLessThanOrEqual(LARGE_PRACTICE_BYTES_IN_FLIGHT);
+    // The ones without room have lost nothing: not a try, not their place.
+    const { rows } = await pool.query(`select tries, last_tried_at from deliveries where state = 'waiting'`);
+    expect(rows).toHaveLength(4);
+    for (const row of rows) expect(row).toEqual({ tries: 0, last_tried_at: null });
+  });
+
+  test('room comes back when an answer does, and when a claim fails', async () => {
+    const store = await createStore(pool);
+    const { address } = await listen((_, response) => response.end('ok'));
+    // Far more than fits at once, through one worker: it only gets through if room is given back.
+    for (let n = 0; n < 20; n += 1) {
+      await sendEvent(pool, store, Buffer.alloc(4 * MB - 100, 'a'));
+      await pool.query('update workspaces set used_bytes = 0');
+    }
+    await withTrigger(pool, 'attempts', 'insert', `raise exception 'no'`, async () => {
+      start(pool, address);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      expect(await inState(store.orders, 'waiting')).toBe(20);
+    });
+    await eventually('all are accepted', 10_000, async () => (await inState(store.orders, 'accepted')) === 20);
   });
 });
 
