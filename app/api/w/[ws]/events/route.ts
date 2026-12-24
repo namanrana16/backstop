@@ -1,16 +1,22 @@
-import { isId, route } from '@/lib/api';
+import { isId, readMatch, route } from '@/lib/api';
 import { database } from '@/lib/db';
-import { listEvents, type EventFilter } from '@/lib/events';
+import { countTurnedDown, listEvents, type EventFilter } from '@/lib/events';
 
 const STATES = ['open', 'needs_you', 'accepted', 'extra_failed', 'dismissed'];
 
-export const GET = route(({ request, workspace }) => {
+export const GET = route(async ({ request, workspace }) => {
   const query = new URL(request.url).searchParams;
   const [app, state, before] = ['app', 'state', 'before'].map((name) => query.get(name));
-  return listEvents(database(), workspace.id, {
+  const filter: EventFilter = {
     app: isId(app) ? app : undefined,
     state: STATES.includes(state ?? '') ? (state as EventFilter['state']) : undefined,
     before: isId(before) ? before : undefined,
-    search: query.get('q')?.slice(0, 200),
-  });
+    ...readMatch(Object.fromEntries(query)),
+  };
+  const canSend = filter.app && filter.state === 'needs_you' && !filter.before;
+  const [page, turnedDown] = await Promise.all([
+    listEvents(database(), workspace.id, filter),
+    canSend ? countTurnedDown(database(), workspace.id, filter.app!, filter) : undefined,
+  ]);
+  return { ...page, turnedDown };
 });

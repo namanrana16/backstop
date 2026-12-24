@@ -13,7 +13,7 @@ No login. "Open a practice store" makes a private one with made-up customers and
 1. Open a practice store, then **Practice**, then **Simulate an outage**. Orders app goes down for 20 seconds while 8 events arrive. Watch it hold, come back and catch up with no clicks. Analytics app carries on.
 2. Set Orders app to **Turning events down (422)** and send something. Set it back to **Working** and press **Send it again**.
 3. Fixed an order by hand instead? **I've handled this** takes it off the list. **Send again** undoes that.
-4. Search **Events** for a customer's name and open one to see every try and every answer.
+4. Search **Events** for a customer's name and open one to see every try and every answer. Or pick one app, **Needs you** and the time of the outage, and send just those again.
 
 To use your own script: **Practice**, then **Use your own script**, gives an address that takes any JSON. This sends 100 events to it in 10 seconds and checks that every accepted one was saved:
 
@@ -97,7 +97,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 - Backstop can only account for events that reached it. Fetching missed ones from Stripe, Shopify and GitHub is the first thing to build next.
 - Bodies over 4 MB are refused, and Riya is told. Over about 4.5 MB the host refuses them first and we never know. GitHub can send up to 25 MB and doesn't retry.
-- **If an app answered 200 and then lost the orders, each event must be sent again by itself.** Only events an app turned down can be sent again together.
+- **If an app answered 200 and then lost the orders, each event must be sent again by itself.** Only events an app turned down can be sent again together, up to 1,000 at a time for a stretch of time. Backstop knows the app said yes, not what it lost. [Section 5.6 of the design](docs/design/backstop.md#56-when-an-app-accepted-events-and-then-lost-them) has the way to do it properly: the app says what it is missing, and those go out at a pace it can take.
 - **A new app gets events from then on, not old ones.** `backfill` covers only events that arrived before there was any app.
 - Every app gets every event. An app that answers 422 to a whole type of event will keep asking for Riya.
 - The follow-up list reads customers from two Stripe events (`payment_intent.succeeded` and `checkout.session.completed`) and Shopify's `orders/*`. An event with a name or an order number but no email is listed by those. Any other late event is only counted.

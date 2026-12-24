@@ -1,13 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 import { Button } from '@/components/Button';
-import { clock, request, retryOptions } from '@/components/live';
+import { clock, request, retryOptions, useAction } from '@/components/live';
 import { useStore } from '@/components/Shell';
-import type { EventRow } from '@/lib/view';
+import { RESEND_AT_ONCE } from '@/lib/engine/policy';
+import { count, workerPaused } from '@/lib/sentence';
+import { fromInput, toInput } from '@/lib/time';
+import type { EventRow, TurnedDown } from '@/lib/view';
 import { SOURCE_NAMES, typeName } from '@/lib/words';
 import { EventCopies, type Column } from './EventCopies';
 import styles from './events.module.css';
@@ -15,6 +18,9 @@ import styles from './events.module.css';
 interface Page {
   events: EventRow[];
   more: boolean;
+  turnedDown?: TurnedDown;
+  /** The request this answers. */
+  path: string;
 }
 
 export default function EventsPage() {
@@ -25,6 +31,8 @@ export default function EventsPage() {
     </Suspense>
   );
 }
+
+const number = (value: number) => value.toLocaleString('en');
 
 const STATES = [
   ['', 'All'],
@@ -37,24 +45,29 @@ const STATES = [
 
 function Events() {
   const { api, token, now } = useStore();
-  const router = useRouter();
   const params = useSearchParams();
-  const filter = { q: params.get('q') ?? '', app: params.get('app') ?? '', state: params.get('state') ?? '' };
-  const filtered = Boolean(filter.q || filter.app || filter.state);
+  const read = (name: string) => params.get(name) ?? '';
+  const filter = { q: read('q'), app: read('app'), state: read('state'), from: read('from'), to: read('to') };
+  const filtered = Object.values(filter).some(Boolean);
+  const backwards = Boolean(filter.from && filter.to) && Date.parse(filter.from) > Date.parse(filter.to);
 
+  // From the address and not from `filter`, which is a moment behind: two quick changes would lose the first.
   const change = (changes: Partial<typeof filter>) => {
-    const next = Object.entries({ ...filter, ...changes }).filter(([, value]) => value);
-    router.replace(`/w/${token}/events${next.length ? `?${new URLSearchParams(next)}` : ''}`, { scroll: false });
+    const next = new URLSearchParams(window.location.search);
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) next.set(name, value);
+      else next.delete(name);
+    }
+    window.history.replaceState(null, '', `/w/${token}/events${next.size ? `?${next}` : ''}`);
   };
 
-  const { data, error, size, setSize, isLoading, isValidating } = useSWRInfinite<Page, Error>(
+  const firstPage = `${api}/events?${new URLSearchParams(Object.entries(filter).filter(([, value]) => value))}`;
+  const { data: pages, error, size, setSize, isLoading, isValidating, mutate } = useSWRInfinite<Page, Error>(
     (index: number, previous: Page | null) => {
-      if (previous && !previous.more) return null;
-      const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value));
-      if (previous) query.set('before', previous.events.at(-1)!.id);
-      return `${api}/events?${query}`;
+      if (backwards || (previous && !previous.more)) return null;
+      return previous ? `${firstPage}&before=${previous.events.at(-1)!.id}` : firstPage;
     },
-    (path: string) => request<Page>(path),
+    async (path: string) => ({ ...(await request<Omit<Page, 'path'>>(path)), path }),
     // New events push older ones onto the next page, so every page shown is asked for again.
     { refreshInterval: (pages) => ((pages?.length ?? 1) > 1 ? 6_000 : 2_000), revalidateAll: true, keepPreviousData: true, ...retryOptions },
   );
@@ -62,6 +75,10 @@ function Events() {
     document.title = 'Events, Backstop';
   }, []);
 
+  // The last answer stays on screen while the next one loads, but not beside times that can't match anything.
+  const data = backwards ? undefined : pages;
+  // Rows of the last filter may stay for a moment. A button that sends must never show the count of another filter.
+  const turnedDown = data?.[0]?.path === firstPage ? data[0].turnedDown : undefined;
   const events = data?.flatMap((page) => page.events) ?? [];
   // The Events request can finish before Now learns about a newly connected app.
   const columns = new Map<string, Column>(now?.apps.map((app) => [app.id, app]));
@@ -71,6 +88,7 @@ function Events() {
     }
   }
   const apps = [...columns.values()];
+  const chosen = columns.get(filter.app);
   const more = data?.at(-1)?.more ?? false;
   return (
     <div className={styles.page}>
@@ -99,11 +117,22 @@ function Events() {
             ))}
           </select>
         </label>
+        <Times from={filter.from} to={filter.to} onChange={change} />
       </div>
+
+      {backwards && <p role="alert">“From” is later than “To”, so no event can match.</p>}
+      {chosen && filter.state === 'needs_you' && (
+        <SendThese key={[chosen.id, filter.q, filter.from, filter.to].join()} app={chosen} turnedDown={turnedDown} match={{ q: filter.q, from: filter.from, to: filter.to }} refresh={mutate} />
+      )}
+      {chosen && filter.state === 'accepted' && events.length > 0 && (
+        <p className={`${styles.hint} small`}>
+          {chosen.name} said yes to these. We can&apos;t tell if it lost one afterwards. If it did, open that event to send it again.
+        </p>
+      )}
 
       {error && <p role="alert">{error.message}</p>}
       {isLoading && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
-      {data && events.length === 0 && <Nothing search={filter.q} filtered={filtered} clear={() => router.replace(`/w/${token}/events`)} />}
+      {data && events.length === 0 && <Nothing search={filter.q} timed={Boolean(filter.from || filter.to)} filtered={filtered} clear={() => change({ q: '', app: '', state: '', from: '', to: '' })} />}
       {events.length > 0 && (
         <div className={styles.table}>
           <div className={`${styles.row} ${styles.names}`} aria-hidden="true">
@@ -167,7 +196,87 @@ function Search({ value, onChange }: { value: string; onChange: (value: string) 
   );
 }
 
-function Nothing({ search, filtered, clear }: { search: string; filtered: boolean; clear: () => void }) {
+/** When the event arrived. She picks in her own time zone, and the address keeps the exact moment. */
+function Times({ from, to, onChange }: { from: string; to: string; onChange: (changes: { from?: string; to?: string }) => void }) {
+  return (
+    <fieldset className={styles.times}>
+      <legend>Arrived, in your time zone</legend>
+      <Moment label="From" value={from} onChange={(value) => onChange({ from: value })} />
+      <Moment label="To" value={to} onChange={(value) => onChange({ to: value })} />
+      {(from || to) && <Button onClick={() => onChange({ from: '', to: '' })}>Any time</Button>}
+    </fieldset>
+  );
+}
+
+function Moment({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const shown = useRef('');
+  // Not `value` on the input: React would wipe a date while it is half typed. This only writes changes made elsewhere.
+  useEffect(() => {
+    if (value === shown.current) return;
+    shown.current = value;
+    input.current!.value = toInput(value);
+  }, [value]);
+  return (
+    <label>
+      <span>{label}</span>
+      <input
+        ref={input}
+        type="datetime-local"
+        // A year is typed one digit at a time: 0002, 0020, 0202.
+        min="2000-01-01T00:00"
+        max="2999-12-31T23:59"
+        onChange={({ target }) => {
+          if (!target.validity.valid) return;
+          shown.current = target.value && fromInput(target.value);
+          onChange(shown.current);
+        }}
+        // A date left half typed was never used. Show the one that is.
+        onBlur={({ target }) => {
+          target.value = toInput(shown.current);
+        }}
+      />
+    </label>
+  );
+}
+
+interface SendTheseProps {
+  app: Column;
+  turnedDown?: TurnedDown;
+  match: { q: string; from: string; to: string };
+  refresh: () => Promise<unknown>;
+}
+
+/** Everything the filter matches that this app turned down, on all pages. Nothing it accepted. */
+function SendThese({ app, turnedDown, match, refresh }: SendTheseProps) {
+  const { api, now, refresh: refreshNow } = useStore();
+  const [report, setReport] = useState('');
+  const status = useRef<HTMLParagraphElement>(null);
+  const act = useAction(async () => {
+    const { sent } = await request<{ sent: number }>(`${api}/apps/${app.id}/send-these-again`, {
+      method: 'POST', body: { asOf: turnedDown!.asOf, ...match },
+    });
+    setReport(sent ? `${count(sent, 'event')} back in line for ${app.name}.` : 'These were already sent again, or handled.');
+    // The button may be gone in a moment, and the keyboard focus with it.
+    status.current?.focus();
+    await Promise.all([refresh(), refreshNow()]);
+  });
+  const waiting = turnedDown?.count ?? 0;
+  return (
+    <div className={styles.send}>
+      {waiting > 0 && now && !workerPaused(now) && (
+        <Button primary busy={act.busy} onClick={() => act.run()}>
+          {waiting === 1 ? `Send it to ${app.name} again`
+            : waiting > RESEND_AT_ONCE ? `Send the oldest ${number(RESEND_AT_ONCE)} of ${number(waiting)} to ${app.name} again`
+              : `Send these ${waiting} to ${app.name} again`}
+        </Button>
+      )}
+      <p ref={status} role="status" tabIndex={-1} className="small">{act.error ?? report}</p>
+    </div>
+  );
+}
+
+function Nothing({ search, timed, filtered, clear }: { search: string; timed: boolean; filtered: boolean; clear: () => void }) {
   const { openPanel } = useStore();
   if (!filtered) {
     return (
@@ -181,7 +290,10 @@ function Nothing({ search, filtered, clear }: { search: string; filtered: boolea
   }
   return (
     <div className={styles.nothing}>
-      <p>{search ? `No event matches “${search}”. Search covers customer, order and event id.` : 'No event is in this state.'}</p>
+      <p>
+        {search ? `No event matches “${search}”${timed ? ' in that time' : ''}. Search covers customer, order and event id.`
+          : timed ? 'Nothing that arrived in that time matches.' : 'No event is in this state.'}
+      </p>
       <button className="button" onClick={clear}>
         Show all events
       </button>

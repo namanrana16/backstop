@@ -81,7 +81,7 @@ Two screens, an event page and one panel.
 
 **Now.** The sentence. Cards that need her. One row per app, with its state and next try. The follow-up list.
 
-**Events.** Newest first, 50 at a time. Filter by app and state. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name.
+**Events.** Newest first, 50 at a time. Filter by app, state and when an event **arrived** here (`received_at`), which is not when it was delivered or failed. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name. Times are picked in her own time zone. The address keeps the exact moment, so a link means the same to someone elsewhere. "To 09:20" means before 09:21, so nothing in the last minute is dropped. A time without a zone is refused, never taken for UTC. When clocks go back, the repeated hour means its first pass. With one app and Needs you chosen, the page offers to send exactly these events again.
 
 **Event.** A readable summary, one timeline per app with the last 100 attempts and a count of all, the payload (fetched only when opened, with size, copy and wrap), the headers. "Send again" per app.
 
@@ -195,6 +195,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 |---|---|
 | **Send again**, one event to one app | A delivery that needs her. Also an accepted one, after "Orders app already accepted this. It may act on it twice." |
 | **Send all again**, per app | Every delivery that needs her for that app |
+| **Send these again**, on Events with one app and Needs you chosen | The part of that list which the search and the times match, on every page. The oldest 1,000 at most |
 | **I've handled this**, one event to one app | A delivery that needs her, or one still waiting. It becomes `dismissed`: we stop sending it |
 | **I've handled these**, per app | Every delivery that needs her for that app |
 | **Try now**, on a held or waiting app | Sends a probe at once, or makes waiting deliveries due. Off while the app has asked us to wait (429) |
@@ -202,6 +203,81 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 **Why she can dismiss.** If she fixes an order by hand, its event would otherwise keep the headline red for ever. "Never give up on an event" binds us, not her. So both buttons ask first. Dismissing keeps every try on record, takes the event out of the headline, the counts, the alerts and the follow-up list, and "Send again" undoes it. It is refused while the event is being sent, because the app may be about to say yes. If a late yes arrives anyway, the event becomes accepted, since the app has it. An extra copy of something already accepted goes back to accepted. When nothing is left waiting for a refusing app, that alert closes too, with no message: she did it herself. A hold with nothing left behind it ends without a record, because the app never came back.
 
 The answer shows the number actually put back in line. A delivery being sent right now is left alone. The second of two presses finds nothing to do.
+
+**What "Send these again" covers.** Deliveries in state `needs_you` that the app never accepted. An app gets there by answering 4xx, except 408, 425 and 429, which mean later, and 401, 403, 404, 405 and 410, which mean it is set up wrong. A 409 gets there too, but after a try that got no answer only once it has been tried 3 more times. Everything else is left alone: `accepted`, `dismissed`, `waiting`, `sending`, and an extra copy that failed after an earlier yes.
+
+**New failures while she reads.** The page gets the count together with the moment the newest of them was turned down, and the button gives that moment back. Those moments are taken while the lane is locked, so nothing unseen can have an earlier one. What was turned down later isn't sent, and doesn't stop the press either. Otherwise "from 09:00, no end" could never be sent while the app is still turning things down. "Send all again" on Now is stricter: if anything new was turned down, it sends nothing and asks her to look again.
+
+**Why at most 1,000.** A lane sends the oldest first, and these are older than a payment arriving now. They should be: those customers have waited longer. But at 10 a second, 1,000 hold up the new payment for 100 seconds, and for nearly 7 minutes if the app needs 2 seconds for each. The button then says "Send the oldest 1,000 of 3,200", and she can press again. The lane is locked for about 70 ms meanwhile, measured with 50,000 events, and receiving doesn't wait for it.
+
+**Sending many again covers only events the app never accepted.** Those Backstop knows about. An accepted one can be sent again by itself, after a warning. Section 5.6 says why, and what would be needed for more.
+
+### 5.6 When an app accepted events and then lost them
+
+**Designed, not built.** An app answers 200, then its database is restored from last night's backup. Every order since is gone, and Backstop shows them all as accepted.
+
+**Why there is no "send this hour again".** Backstop knows the app said yes. It doesn't know which orders are missing. If 3 of 400 were lost, sending the hour again gives the app 397 events twice, and everything depends on it ignoring repeats. We also tried it on the engine as it is:
+
+| What happened | Why |
+|---|---|
+| 1,000 old copies went out before a payment that had just arrived | A lane sends the oldest first |
+| Three failed copies put a healthy app on hold | A copy put back in line counts like any other delivery |
+
+#### Inverted reconciliation: the app says what it is missing
+
+Usually the side that sent compares lists and guesses. Here the side that lost something does, because only it can know.
+
+1. **Backstop exports what it believes.** For one app and a stretch of time, a page at a time: `event_id`, `delivery_id`, `accepted_at` and `type`. No bodies and no customers, so the list can be handed around.
+2. **The newest few minutes are left out.** An app may answer 200 and finish writing a moment later. Without that grace, orders still being written would look lost.
+3. **The app compares the ids with its own database** and posts back only those it doesn't have. This needs it to store `webhook-id` with each order. An id this app never accepted is refused.
+4. **Those ids become one batch.** The post carries a key of the caller's choice. The same key again gives the same batch, so a post that is repeated after a timeout does no harm. Losing the same orders a second time takes a new key.
+
+It makes repeats rare. It doesn't rule them out: an order can turn up between the comparison and the replay. So the app's own handler must still ignore a `webhook-id` it already has.
+
+#### Paced replay: `replay_batches` and a cursor
+
+```sql
+create table replay_batches (
+  id          uuid primary key default gen_random_uuid(),
+  app_id      uuid not null references apps on delete cascade,
+  request_key text not null,                -- chosen by whoever posts the list, new for each loss
+  state       text not null default 'running' check (state in ('running', 'paused', 'done', 'stopped')),
+  position    integer not null default 0,   -- the cursor: the last item with an answer
+  resume_at   timestamptz not null default now(),
+  total       integer not null,
+  created_at  timestamptz not null default now(),
+  finished_at timestamptz,
+  unique (app_id, request_key)
+);
+create unique index on replay_batches (app_id) where state in ('running', 'paused');  -- one at a time
+
+create table replay_items (
+  batch_id    uuid not null references replay_batches on delete cascade,
+  position    integer not null,             -- oldest event first
+  delivery_id uuid not null references deliveries on delete cascade,
+  outcome     text check (outcome in ('succeeded', 'already_there', 'failed')),  -- null: not answered yet
+  primary key (batch_id, position),
+  unique (batch_id, delivery_id)
+);
+-- attempts.kind also allows 'replay'
+```
+
+- **The delivery stays `accepted`.** So a copy can't start a hold, open an alert about new events, or put a customer back on the follow-up list.
+- **A failed replay is never silent.** Every try is added to the event's timeline as an attempt of kind `replay`, and each item keeps its outcome. The batch has its own card: "340 to send again: 212 succeeded, 2 failed, 126 to go". It stays until she has dealt with the failed ones, and says so when it is paused.
+- **New events go first.** The worker takes the next item only when the app has nothing due or being sent and isn't on hold. An event that is waiting for its next try, minutes away, doesn't block the batch.
+- **It has its own limit too:** one copy at a time, and at most 2 a second. A 429, a 5xx, a timeout or a refusal pauses the batch, for as long as the app asked or for growing waits, and then tries the same item again. So do 408 and 425, as everywhere else. A 409 most likely means the order turned up meanwhile, and is marked `already_there`. Any other 4xx marks the item failed. After those two the batch goes on.
+
+**What this doesn't solve.**
+
+| Limit | What it means |
+|---|---|
+| Letting new events go first doesn't protect the app | An idle lane says nothing about how much the app can take. Copies alone can bring on a 429, which is why the batch needs its own rate and its own pause |
+| A batch can starve | An app that is never idle never gets to the copies. The card must show that nothing is moving. Giving copies one start in twenty would fix it, and would slow new events by as much |
+| At least once, not exactly once | The cursor moves only after the answer is written down. If the worker dies between sending and writing, that item is sent again. The other order could skip one, which is worse |
+
+**What was tried.** Choosing the next item only when the lane is empty, on the real tables with the real `claim`: no copy went out between three new events, no alert opened, and every delivery stayed accepted. Not tried: the export, the pace, pausing, or a crash in the middle.
+
+**Why not now.** `finish` settles a delivery that is `sending`. A replay needs its own way to finish that leaves the delivery alone, two tables, three routes and a card, and it only helps once an app can say what it is missing. Until then, one event can be sent again by itself.
 
 ## 6. The follow-up list
 
@@ -494,9 +570,10 @@ Connect hides signing secrets until asked. **That is only against someone lookin
 | `POST /in/:token` | Receive |
 | `POST /api/workspaces` | Create a practice store |
 | `GET /api/w/:ws/now` | Everything on Now |
-| `GET /api/w/:ws/events?app&state&q&before`, `GET .../events/:id` | List and event page |
+| `GET /api/w/:ws/events?app&state&q&from&to&before`, `GET .../events/:id` | List and event page. With one app and `needs_you`, also how many there are on all pages, and `asOf`, when the newest was turned down |
 | `POST /api/w/:ws/deliveries/:id/send-again` | Body `{ lastTriedAt }`. Does nothing if that has moved on, or while sending |
-| `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Returns the number |
+| `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Takes the version of the list she saw. Returns the number |
+| `POST /api/w/:ws/apps/:id/send-these-again` | Body `{ asOf, q, from, to }`, `asOf` as the list gave it. Those that match and were turned down no later than `asOf`, the oldest 1,000. Returns the number |
 | `POST /api/w/:ws/deliveries/:id/dismiss`, `POST /api/w/:ws/apps/:id/dismiss-all` | "I've handled this", and the same for everything the app turned down. The second takes the version of the list she saw. Both return the number |
 | `POST /api/w/:ws/apps/:id/try-now` | Clears `resume_after`; probe or due now |
 | `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
@@ -542,6 +619,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 25. A healed outage and its late customers are there after 6 days and gone after 7, or when the store is emptied. One late event is never "All quiet". The copied list has late customers with the time their event was accepted. A customer without an email is listed by name and order.
 26. The practice app refuses a wrong, short, missing, stale, future or malformed signature, and everything while its secret is empty. It accepts one good signature of several.
 27. Every page carries the policy with a new nonce each time, and Next.js is told it. Events, the API and the practice apps don't wait for it. Every header we send to an app is in Connect.
+28. Times are picked in the visitor's zone, in winter and summer, and a time without a zone is refused. The last microsecond of the last minute is in. "Send these again" sends what the filter matched when she read it, on all pages, once, to one app, the oldest 1,000 at most. New failures neither join nor block it. It never touches what was accepted, handled, waiting or being sent.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 

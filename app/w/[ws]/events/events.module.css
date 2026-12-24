@@ -32,6 +32,7 @@
 }
 
 .search input,
+.times input,
 .app select {
   min-height: 2.75rem;
   padding: 0 0.75rem;
@@ -82,6 +83,40 @@
 .states input:focus-visible + span {
   outline: 3px solid var(--back);
   outline-offset: 2px;
+}
+
+.times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-s);
+}
+
+.times legend {
+  padding: 0;
+  color: var(--quiet);
+}
+
+.times label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.hint {
+  max-width: 44rem;
 }
 
 .table {
@@ -231,8 +266,19 @@
   }
 
   .app,
-  .app select {
+  .app select,
+  .times,
+  .times label {
     width: 100%;
+  }
+
+  .times label span {
+    flex: 0 0 2.75rem;
+  }
+
+  .times input {
+    flex: 1;
+    min-width: 0;
   }
 
   .row {

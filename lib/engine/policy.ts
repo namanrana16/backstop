@@ -22,6 +22,8 @@ export const REPEAT_AFTER_SECONDS = 60 * 60;
 export const MESSAGE_TRIED_FOR_SECONDS = 60 * 60;
 /** How often a 409 may mean "I'm still working on the copy that timed out" before it means no. */
 export const CONFLICTS_TO_RETRY = 3;
+/** Older events go first, so this many hold up a new one: for 100 seconds at 10 a second, longer if the app is slow. */
+export const RESEND_AT_ONCE = 1_000;
 
 const FIRST_WAITS = [5, 15, 30];
 const JITTER = 0.2;

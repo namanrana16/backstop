@@ -78,6 +78,12 @@ export interface NowView {
   inbox: { id: string; text: string; receivedAt: string }[];
 }
 
+/** What one app turned down and still doesn't have. `asOf` is when the newest of them was, to the microsecond. */
+export interface TurnedDown {
+  count: number;
+  asOf: string | null;
+}
+
 export interface EventRow {
   id: string;
   type: string;

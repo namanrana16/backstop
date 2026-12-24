@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../db';
+import { matchValues, TURNED_DOWN, type EventMatch } from '../events';
 import type { AttemptKind, DeliveryState, Result, SourceKind } from '../types';
 import { clean } from '../sources/signature';
 import { closeAppAlert, openAppAlert } from './alerts';
 import {
   CONFLICTS_TO_RETRY, EVENTS_TO_HOLD, FAILURES_TO_HOLD, LEASE_SECONDS, MAX_IN_FLIGHT, mayHaveItAlready,
-  probeWaitSeconds, readAnswer, retryWaitSeconds, slowDownSeconds,
+  probeWaitSeconds, readAnswer, RESEND_AT_ONCE, retryWaitSeconds, slowDownSeconds,
 } from './policy';
 
 // Section 13 of the spec. A lane is all deliveries for one app.
@@ -161,6 +162,21 @@ export function sendAllAgain(pool: pg.Pool, workspaceId: string, appId: string, 
     if (!(await belongsTo(db, appId, workspaceId))) return 0;
     return requeue(db, appId, `state = 'needs_you' and accepted_at is null
       and exists (select 1 from apps where id = $1 and rejection_version::text = $2)`, [version]);
+  });
+}
+
+/**
+ * The part of it that a search and times cover, oldest first. Never what the app accepted: section 5.6 of the spec.
+ * Anything turned down after `asOf`, the newest she saw, is left alone. So a second press finds nothing, and
+ * an app that keeps turning things down can't make every press fail.
+ */
+export function sendTheseAgain(pool: pg.Pool, workspaceId: string, appId: string, asOf: string, match: EventMatch): Promise<number> {
+  return transaction(pool, async (db) => {
+    if (!(await belongsTo(db, appId, workspaceId))) return 0;
+    // An array is worked out once. `in (select ...)` may be worked out again for every row, while the lane is locked.
+    return requeue(db, appId, `id = any(array(
+        select d.id ${TURNED_DOWN} and d.last_failed_at <= $7::timestamptz order by e.received_at, e.id limit ${RESEND_AT_ONCE}))`,
+      [workspaceId, ...matchValues(match), asOf]);
   });
 }
 
@@ -352,9 +368,11 @@ async function closeTurnedDown(db: pg.PoolClient, appId: string) {
 }
 
 async function markTurnedDown(db: pg.PoolClient, claimed: Claimed, answer: Answer) {
+  // clock_timestamp() and not now(), which is when we began waiting for the lane. So these times are in the order
+  // the answers became visible, and "up to the newest one she saw" can't take in one she didn't.
   const { rows } = await db.query(
     `update deliveries set state = 'needs_you', delayed = delayed or accepted_at is null,
-       unresolved_rejection = accepted_at is null, last_failed_at = now(), lease_token = null, lease_until = null,
+       unresolved_rejection = accepted_at is null, last_failed_at = clock_timestamp(), lease_token = null, lease_until = null,
        last_status = $2, last_error = null
      where id = $1 returning unresolved_rejection`,
     [claimed.deliveryId, answer.status],

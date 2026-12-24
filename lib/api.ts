@@ -1,5 +1,7 @@
 import { database } from './db';
+import type { EventMatch } from './events';
 import { findWorkspace, type Workspace } from './now';
+import { readInstant } from './time';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
@@ -40,4 +42,16 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   const body: unknown = await request.json().catch(() => null);
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Problem(400, 'Expected a JSON object.');
   return body as Record<string, unknown>;
+}
+
+/** The search and the times of the Events page. One that can't be read is refused: leaving it out would match more. */
+export function readMatch({ q = '', from = '', to = '' }: Record<string, unknown>): EventMatch {
+  if (typeof q !== 'string') throw new Problem(400, "We can't read that search.");
+  const time = (value: unknown) => {
+    if (value === '') return undefined;
+    const instant = readInstant(value);
+    if (!instant) throw new Problem(400, "We can't read that time. Pick it again.");
+    return instant;
+  };
+  return { search: q.slice(0, 200), from: time(from), to: time(to) };
 }
