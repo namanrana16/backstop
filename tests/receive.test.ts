@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import { openPool } from '@/lib/db';
 import { claim, emptyStore, finish } from '@/lib/engine/lane';
+import { DATABASE_TIMEOUT_MS } from '@/lib/engine/policy';
 import { receive } from '@/lib/engine/receive';
 import type { SourceKind } from '@/lib/types';
 import {
-  answer, count, githubHeaders, json, reply, sendEvent, shopifyHeaders, stripeHeaders, stripeSignature, unix,
+  answer, count, cuttable, githubHeaders, json, reply, sendEvent, shopifyHeaders, stripeHeaders, stripeSignature, unix,
   untilSleeping, withTrigger,
 } from './engine-helpers';
 import { createStore, type Store, useDatabase } from './helpers';
+import { testDatabaseUrl } from './test-database';
 
 const pool = useDatabase();
 
@@ -43,6 +45,26 @@ describe('when the database fails', () => {
       await dead.end();
     }
     await expectNothingStored(store);
+  });
+
+  test('a database that goes silent gives 503, and the next event is saved on a new connection', async () => {
+    const store = await createStore(pool);
+    const flaky = openPool(testDatabaseUrl(), 1, 500);
+    const cut = cuttable(flaky);
+    const send = () => receive(flaky, { token: store.sources.custom.token, raw: json({}), headers: new Headers() });
+    try {
+      expect((await send()).status).toBe(200);
+      cut();
+      expect((await send()).status).toBe(503);
+      expect((await send()).status).toBe(200);
+    } finally {
+      await flaky.end();
+    }
+    expect(await count(pool, 'events')).toBe(2);
+  });
+
+  test('every connection gives up on a silent database unless told otherwise', () => {
+    expect(pool.options).toMatchObject({ query_timeout: DATABASE_TIMEOUT_MS });
   });
 
   test('if the deliveries cannot be saved the sender gets 503 and no event is left behind', async () => {

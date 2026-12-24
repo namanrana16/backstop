@@ -7,6 +7,8 @@ export const MAX_STARTS_PER_SECOND = 10;
 export const TIMEOUT_MS = 10_000;
 /** Longer than the timeout, so a lease only runs out if the worker died. */
 export const LEASE_SECONDS = 30;
+/** How long one query may take, or the database wait for our next one, before the connection counts as dead. */
+export const DATABASE_TIMEOUT_MS = 15_000;
 export const FAILURES_TO_HOLD = 3;
 export const EVENTS_TO_HOLD = 2;
 export const OVERDUE_SECONDS = 30 * 60;

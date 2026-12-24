@@ -1,0 +1,234 @@
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type pg from 'pg';
+import { afterEach, describe, expect, test } from 'vitest';
+import { openPool, transaction } from '@/lib/db';
+import { claim } from '@/lib/engine/lane';
+import { MAX_IN_FLIGHT, TIMEOUT_MS } from '@/lib/engine/policy';
+import { Worker } from '@/worker/worker';
+import {
+  attemptsOf, count, cuttable, deliveriesOf, deliveryOf, drain, json, secondsAhead, sendEvent, sendEvents,
+} from './engine-helpers';
+import { createStore, useDatabase } from './helpers';
+import { testDatabaseUrl } from './test-database';
+
+// The real worker, its real loop and real requests to servers on this computer. Nothing is faked.
+
+const pool = useDatabase();
+/** Practice apps and the practice inbox live at the site, and there is no site here. */
+const NO_SITE = 'http://127.0.0.1:1';
+
+const servers: Server[] = [];
+const workers: { worker: Worker; running: Promise<void> }[] = [];
+
+afterEach(async () => {
+  const stopped = workers.splice(0).flatMap(({ worker, running }) => [worker.stop(), running]);
+  // Closing them ends whatever a hung app is still holding open.
+  for (const server of servers.splice(0)) server.close().closeAllConnections();
+  await Promise.all(stopped);
+});
+
+/** Gives an app a real address that answers with `handler`. Returns how many requests have reached it. */
+async function serve(appId: string, handler: RequestListener): Promise<() => number> {
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    handler(request, response);
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await pool.query('update apps set practice_mode = null, url = $2 where id = $1',
+    [appId, `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`]);
+  return () => requests;
+}
+
+const answers = (status: number, headers = {}): RequestListener => (_, response) => response.writeHead(status, headers).end();
+const hangs: RequestListener = () => {};
+
+function start(db: pg.Pool = pool): Worker {
+  const worker = new Worker(db, NO_SITE);
+  workers.push({ worker, running: worker.run() });
+  return worker;
+}
+
+async function eventually(what: string, within: number, check: () => boolean | Promise<boolean>) {
+  const deadline = performance.now() + within;
+  while (!(await check())) {
+    if (performance.now() > deadline) throw new Error(`Not within ${within} ms: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+const inState = async (appId: string, state: string) =>
+  (await deliveriesOf(pool, appId)).filter((delivery) => delivery.state === state).length;
+
+describe('delivering', () => {
+  test('a hung app does not delay a healthy one', async () => {
+    const store = await createStore(pool);
+    await serve(store.orders, hangs);
+    await serve(store.analytics, answers(200));
+    const events = MAX_IN_FLIGHT + 1;
+    await sendEvents(pool, store, events);
+    start();
+    // Before the hung app's first request is cut off, so the healthy one can't have waited for it.
+    await eventually('Analytics app has them all', TIMEOUT_MS - 1_000, async () => (await inState(store.analytics, 'accepted')) === events);
+    expect(await inState(store.orders, 'sending')).toBe(MAX_IN_FLIGHT);
+    expect(await inState(store.orders, 'accepted')).toBe(0);
+  });
+
+  test('every answer is recorded with its event', async () => {
+    const store = await createStore(pool);
+    await serve(store.orders, async (request, response) => {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      const { status } = JSON.parse(body);
+      response.writeHead(status).end(`told ${status}`);
+    });
+    const sent = new Map<number, string>();
+    for (const status of [200, 422, 503]) sent.set(status, await sendEvent(pool, store, json({ status })));
+    start();
+
+    const expected = { 200: ['accepted', 'accepted'], 422: ['needs_you', 'turned_down'], 503: ['waiting', 'trouble'] } as const;
+    for (const [status, [state, result]] of Object.entries(expected)) {
+      const event = sent.get(Number(status))!;
+      await eventually(`${status} is recorded`, 4_000, async () => (await deliveryOf(pool, event, store.orders)).state === state);
+      const delivery = await deliveryOf(pool, event, store.orders);
+      expect(delivery).toMatchObject({ last_status: Number(status), lease_token: null });
+      const attempts = await attemptsOf(pool, delivery.id);
+      expect(attempts).toEqual([expect.objectContaining({ number: 1, kind: 'first', status: Number(status), result })]);
+      expect(attempts[0].response_start.toString()).toBe(`told ${status}`);
+      expect(attempts[0].finished_at).not.toBeNull();
+    }
+  });
+
+  test('an app that never finishes answering is cut off at 10 s, while the lease still holds', async () => {
+    const store = await createStore(pool);
+    const silent = await serve(store.orders, hangs);
+    await serve(store.analytics, (_, response) => void response.writeHead(200).write('half an ans'));
+    const event = await sendEvent(pool, store);
+    start();
+    await eventually('both were sent', 3_000, async () =>
+      (await inState(store.orders, 'sending')) + (await inState(store.analytics, 'sending')) === 2);
+    const { rows } = await pool.query(
+      `select extract(epoch from lease_until - last_tried_at)::float * 1000 as lease from deliveries where event_id = $1`, [event]);
+    for (const { lease } of rows) expect(lease).toBeGreaterThan(TIMEOUT_MS + 5_000);
+
+    await eventually('both were cut off', 12_000, async () => (await inState(store.orders, 'sending')) + (await inState(store.analytics, 'sending')) === 0);
+    const [none] = await attemptsOf(pool, (await deliveryOf(pool, event, store.orders)).id);
+    expect(none).toMatchObject({ number: 1, status: null, result: 'trouble', error: 'No answer within 10 seconds' });
+    // The status did arrive, so the app has said yes. Only the rest of its answer is missing.
+    const [half] = await attemptsOf(pool, (await deliveryOf(pool, event, store.analytics)).id);
+    expect(half).toMatchObject({ number: 1, status: 200, result: 'accepted' });
+    for (const { duration_ms } of [none, half]) {
+      expect(duration_ms).toBeGreaterThan(9_500);
+      expect(duration_ms).toBeLessThan(12_000);
+    }
+    expect(silent()).toBe(1);
+  });
+
+  test('Retry-After is obeyed by the whole lane', async () => {
+    const store = await createStore(pool);
+    const requests = await serve(store.orders, answers(429, { 'retry-after': '600' }));
+    await sendEvent(pool, store);
+    start();
+    await eventually('the 429 is recorded', 4_000, async () => (await deliveriesOf(pool, store.orders))[0].last_status === 429);
+    const [delivery] = await deliveriesOf(pool, store.orders);
+    for (const wait of [
+      await secondsAhead(pool, 'apps', 'resume_after', store.orders),
+      await secondsAhead(pool, 'deliveries', 'next_try_at', delivery.id),
+    ]) {
+      expect(wait).toBeGreaterThan(590);
+      expect(wait).toBeLessThanOrEqual(600);
+    }
+    // Two more turns of the loop, with a new event due.
+    await sendEvent(pool, store);
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    expect(requests()).toBe(1);
+  });
+});
+
+describe('stopping', () => {
+  test('waits for the requests already sent, records them and starts no more', async () => {
+    const store = await createStore(pool);
+    const requests = await serve(store.orders, (_, response) => void setTimeout(() => response.end('ok'), 1_500));
+    await sendEvents(pool, store, MAX_IN_FLIGHT + 3);
+    const worker = start();
+    await eventually('the first requests arrived', 3_000, () => requests() === MAX_IN_FLIGHT);
+    expect(await inState(store.orders, 'accepted')).toBe(0);
+
+    await worker.stop();
+    expect(await inState(store.orders, 'accepted')).toBe(MAX_IN_FLIGHT);
+    expect(await inState(store.orders, 'sending')).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(requests()).toBe(MAX_IN_FLIGHT);
+    expect(await inState(store.orders, 'waiting')).toBe(3);
+  });
+});
+
+describe('losing the database', () => {
+  test('connections that go silent are given up, and deliveries carry on', async () => {
+    const store = await createStore(pool);
+    await serve(store.orders, answers(200));
+    // Each dead connection costs one failed round and a longer pause, so two keep this short.
+    const flaky = openPool(testDatabaseUrl(), 2, 500);
+    const cut = cuttable(flaky);
+    try {
+      await sendEvent(pool, store);
+      const worker = start(flaky);
+      await eventually('the first event is accepted', 4_000, async () => (await inState(store.orders, 'accepted')) === 1);
+      cut();
+      await sendEvent(pool, store);
+      await eventually('the second event is accepted', 12_000, async () => (await inState(store.orders, 'accepted')) === 2);
+      await worker.stop();
+    } finally {
+      await flaky.end();
+    }
+  });
+});
+
+describe('losing the database in the middle of a transaction', () => {
+  test('gives up once, and the lane it had locked is free again', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const flaky = openPool(testDatabaseUrl(), 1, 1_000);
+    const cut = cuttable(flaky);
+    const started = performance.now();
+    try {
+      await expect(transaction(flaky, async (db) => {
+        await db.query('select 1 from apps where id = $1 for no key update', [store.orders]);
+        cut();
+        await db.query('select 1');
+      })).rejects.toThrow('timeout');
+      expect(flaky.totalCount).toBe(0);
+      // One limit, not a second one spent on a rollback that can't arrive.
+      expect(performance.now() - started).toBeLessThan(1_900);
+      const asked = performance.now();
+      expect(await claim(pool, store.orders)).toHaveLength(1);
+      expect(performance.now() - asked).toBeLessThan(5_000);
+    } finally {
+      await flaky.end();
+    }
+  });
+});
+
+describe('cleaning up', () => {
+  test("deletes practice stores nobody visited for 7 days, and never an operator's workspace", async () => {
+    const [expired, recent, real] = [await createStore(pool), await createStore(pool), await createStore(pool)];
+    for (const store of [expired, recent, real]) {
+      await sendEvent(pool, store);
+      for (const app of [store.orders, store.analytics]) await drain(pool, app, 200);
+    }
+    const lastSeen = (id: string, ago: string) =>
+      pool.query('update workspaces set last_seen_at = now() - $2::interval where id = $1', [id, ago]);
+    await lastSeen(expired.workspaceId, '7 days 1 hour');
+    await lastSeen(recent.workspaceId, '6 days 23 hours');
+    await lastSeen(real.workspaceId, '400 days');
+    await pool.query('update workspaces set practice = false where id = $1', [real.workspaceId]);
+
+    start();
+    const left = async () => (await pool.query('select id from workspaces')).rows.map((row) => row.id).sort();
+    await eventually('the expired store is gone', 4_000, async () => !(await left()).includes(expired.workspaceId));
+    expect(await left()).toEqual([recent.workspaceId, real.workspaceId].sort());
+    expect(await count(pool, 'events')).toBe(2);
+  });
+});

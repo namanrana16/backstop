@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import type { Socket } from 'node:net';
 import type pg from 'pg';
 import { claim, finish } from '@/lib/engine/lane';
 import { receive } from '@/lib/engine/receive';
@@ -138,6 +139,22 @@ export async function withTrigger<T>(
     await pool.query(`drop trigger test_fault on ${table}`);
     await pool.query('drop function test_fault()');
   }
+}
+
+/**
+ * Returns a function that cuts the connections `pool` has open, as a dead network does: they look open,
+ * but nothing gets through either way, not even a goodbye. Connections opened later work.
+ */
+export function cuttable(pool: pg.Pool): () => void {
+  const clients: pg.PoolClient[] = [];
+  pool.on('connect', (client) => clients.push(client));
+  return () => {
+    for (const client of clients) {
+      const { stream } = (client as unknown as { connection: { stream: Socket } }).connection;
+      stream.pause();
+      Object.assign(stream, { write: () => true, end: () => stream, destroy: () => stream });
+    }
+  };
 }
 
 /** Resolves once some connection is inside pg_sleep, so its transaction is open and holds its locks. */

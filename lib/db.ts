@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { connectionOptions } from './connection.mjs';
+import { DATABASE_TIMEOUT_MS } from './engine/policy';
 
 export type Db = pg.Pool | pg.PoolClient;
 
@@ -14,8 +15,9 @@ export function database(): pg.Pool {
   return shared;
 }
 
-export function openPool(url: string, max: number): pg.Pool {
-  const pool = new pg.Pool({ ...connectionOptions(url), max, connectionTimeoutMillis: 5_000 });
+export function openPool(url: string, max: number, timeoutMs = DATABASE_TIMEOUT_MS): pg.Pool {
+  // Without query_timeout, a connection that stays open but goes silent would be waited on for ever.
+  const pool = new pg.Pool({ ...connectionOptions(url), max, connectionTimeoutMillis: 5_000, query_timeout: timeoutMs });
   // An idle connection that drops must not end the process. The next query opens a new one.
   const lost = (error: Error) => console.error('Database connection lost:', error.message);
   pool.on('error', lost);
@@ -29,12 +31,15 @@ export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) =>
   const client = await pool.connect();
   let broken: Error | undefined;
   try {
-    await client.query('begin');
+    // If we vanish without a goodbye, the database ends the transaction itself and frees its locks.
+    await client.query(`begin; set local idle_in_transaction_session_timeout = ${pool.options.query_timeout ?? DATABASE_TIMEOUT_MS}`);
     const result = await work(client);
     await client.query('commit');
     return result;
   } catch (error) {
-    await client.query('rollback').catch((rollbackError: Error) => {
+    // A silent connection would only make the rollback wait as long again. Closing it does the same job.
+    if (isTimeout(error)) broken = error;
+    else await client.query('rollback').catch((rollbackError: Error) => {
       broken = rollbackError;
     });
     throw error;
@@ -42,3 +47,6 @@ export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) =>
     client.release(broken);
   }
 }
+
+/** The driver gives this no code, only a message. */
+const isTimeout = (error: unknown): error is Error => error instanceof Error && error.message === 'Query read timeout';

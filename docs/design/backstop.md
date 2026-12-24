@@ -355,6 +355,12 @@ One process, one loop, once a second:
 
 If the database goes away, reconnect with growing waits up to 30 s and carry on. The process must not exit.
 
+A database can also go silent: the connection stays open and no answer ever comes. The site and the worker therefore give up on any query after 15 s and throw its connection away without a word, because a dead connection can't carry a rollback either. For the worker that is a lost database like any other. For the receiving route it is a 503. Without the limit one silent connection stopped every delivery for good, even after the network came back.
+
+The other end may not notice. A database that has heard nothing would keep the transaction open and the lane locked, for hours by default. So every transaction also tells the database to end it after 15 s without a next step.
+
+A query we gave up on may still have been committed. Nothing is lost. A claim runs out with its lease, and the timeline then says we stopped before hearing back, though nothing was sent. A repeated finish only settles its own attempt. A sender that heard 503 sends the event again, and its id marks the repeat. A Custom sender that gives no `Idempotency-Key` gets two events that way.
+
 **A turn** claims, sends, and claims again whenever a request finishes and at least once a second, until nothing is due and nothing is in flight. It starts at most 10 requests a second.
 
 **Claim**, one transaction:
@@ -468,6 +474,12 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 11. Follow-up: one person across two senders counts once; an isolated failure is still listed the next morning; an app customers don't notice lists nobody.
 12. Another workspace's token can't read or change anything.
 13. An event is saved while another transaction holds the lane's lock.
+14. The real worker against real local servers. A hung app doesn't delay a healthy one. Every answer is recorded. A hung app is cut off at 10 s, before its lease runs out. `Retry-After` is obeyed. Stopping waits for requests already sent and starts no more. A silent database connection doesn't stop it.
+15. Hourly cleanup deletes practice stores not visited for 7 days, and never an operator's workspace, however old. "Start over" refuses an operator's workspace and leaves its rows alone.
+16. The receiving route itself answers 200, 401, 404, 413 and 503, and its 200 comes only after the commit.
+17. Messages about an operator's workspace go to its own address, never to the practice inbox. With no address set, nothing is sent.
+
+Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 
 ## 17. At 100 times the traffic
 

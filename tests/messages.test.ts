@@ -10,11 +10,13 @@ import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();
 let received: string[] = [];
+let addresses: string[] = [];
 let answer = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
   received.push(JSON.parse(body).text);
+  addresses.push(request.url!);
   response.writeHead(answer).end();
 });
 let site = '';
@@ -28,6 +30,7 @@ afterAll(() => slack.close());
 let store: Store;
 beforeEach(async () => {
   received = [];
+  addresses = [];
   answer = 200;
   store = await createStore(pool);
 });
@@ -134,4 +137,31 @@ test('two workers at once send one message', async () => {
   await open();
   await Promise.all([run(), run(), run()]);
   expect(received).toHaveLength(1);
+});
+
+const makeReal = (alertUrl: string | null) =>
+  pool.query('update workspaces set practice = false, alert_url = $2 where id = $1', [store.workspaceId, alertUrl]);
+
+test("messages about an operator's workspace go to its own address, never to the practice inbox", async () => {
+  await makeReal(`${site}/hooks/riya`);
+  await open();
+  await run();
+  await close();
+  await run();
+  expect(received).toHaveLength(2);
+  expect(addresses).toEqual(['/hooks/riya', '/hooks/riya']);
+});
+
+test("an operator's workspace with no address set sends nothing, not even to the practice inbox", async () => {
+  await makeReal(null);
+  await open();
+  await run();
+  expect(addresses).toEqual([]);
+  expect((await dashboard()).alerts[0]?.message).toBe('no_address');
+});
+
+test('a practice store sends to its own inbox', async () => {
+  await open();
+  await run();
+  expect(addresses).toEqual([`/practice/inbox/${store.token}`]);
 });
