@@ -17,9 +17,9 @@ vi.mock('@/components/Shell', () => ({ useStore: () => ({ token: 'store', api: '
 test('Connect names every header we send, so nobody has to read our code', () => {
   const html = renderToStaticMarkup(createElement(SentHeaders));
   const from = (sourceKind: SourceKind) => requestHeaders({
-    deliveryId: 'd', eventId: 'e', attemptId: 'a', leaseToken: 'l', generation: 0, appId: 'p', number: 1, kind: 'first', url: null,
+    deliveryId: 'd', eventId: 'e', attemptId: 'a', leaseToken: 'l', generation: 0, appId: 'p', number: 1, kind: 'first', startedAt: new Date(), url: null,
     signingSecret: 'whsec_AAAA', sourceKind, type: 't', headers: EVERY_HEADER, body: Buffer.from(''),
-  }, new Date());
+  });
   const sent = { ...from('stripe'), ...from('shopify'), ...from('github'), ...from('custom') };
   for (const name of Object.keys(sent)) expect(html.toLowerCase()).toContain(`>${name}<`);
   expect(html).toContain('Stripe-Signature');
@@ -34,9 +34,9 @@ test('Connect names every header we send, so nobody has to read our code', () =>
 test('of the sender\'s own headers an app gets four that say what happened, each only from the sender it belongs to', () => {
   const passedOn = (sourceKind: SourceKind) => {
     const sent = requestHeaders({
-      deliveryId: 'd', eventId: 'e', attemptId: 'a', leaseToken: 'l', generation: 0, appId: 'p', number: 1, kind: 'first', url: null,
+      deliveryId: 'd', eventId: 'e', attemptId: 'a', leaseToken: 'l', generation: 0, appId: 'p', number: 1, kind: 'first', startedAt: new Date(), url: null,
       signingSecret: 'whsec_AAAA', sourceKind, type: 't', headers: { ...EVERY_HEADER, 'x-github-event': 'push\u2028é' }, body: Buffer.from(''),
-    }, new Date());
+    });
     return Object.fromEntries(Object.entries(sent).filter(([name]) => !/^(content-type|user-agent|webhook-|backstop-)/.test(name)));
   };
   expect(passedOn('shopify')).toEqual({ 'x-shopify-topic': 'orders/create', 'x-shopify-shop-domain': 'riya.example.com', 'x-shopify-api-version': '2026-10' });

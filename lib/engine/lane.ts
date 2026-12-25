@@ -24,6 +24,8 @@ export interface Claimed {
   appId: string;
   number: number;
   kind: AttemptKind;
+  /** By the database's clock. */
+  startedAt: Date;
   /** Null for a practice app, which lives inside this site. */
   url: string | null;
   signingSecret: string;
@@ -360,9 +362,9 @@ async function startAttempts(db: pg.PoolClient, chosen: Chosen[], probing: boole
        insert into attempts (delivery_id, number, kind)
        select c.id, 1 + coalesce((select max(number) from attempts a where a.delivery_id = c.id), 0), c.kind
        from unnest($1::uuid[], $2::text[]) as c (id, kind)
-       returning id, delivery_id, number, kind
+       returning id, delivery_id, number, kind, started_at
      )
-     select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, d.generation, d.event_id as "eventId",
+     select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, t.started_at as "startedAt", d.generation, d.event_id as "eventId",
             a.id as "appId", a.url, a.signing_secret as "signingSecret", s.kind as "sourceKind", e.type, e.body, e.headers
      from started t join deliveries d on d.id = t.delivery_id join apps a on a.id = d.app_id
        join events e on e.id = d.event_id join sources s on s.id = e.source_id

@@ -22,7 +22,7 @@ async function listen(answer: (response: ServerResponse, body: string, headers: 
 }
 
 const claimed = (changes: Partial<Claimed>): Claimed => ({
-  deliveryId: randomUUID(), eventId: randomUUID(), attemptId: randomUUID(), leaseToken: randomUUID(), appId: randomUUID(), generation: 0, number: 3, kind: 'retry',
+  deliveryId: randomUUID(), eventId: randomUUID(), attemptId: randomUUID(), leaseToken: randomUUID(), appId: randomUUID(), generation: 0, number: 3, kind: 'retry', startedAt: new Date(),
   url: null, signingSecret: newSecret(), sourceKind: 'stripe', type: 'payment_intent.succeeded', headers: { 'content-type': 'application/json' },
   body: Buffer.from('{"name":"Zoë"}'), ...changes,
 });
@@ -40,9 +40,32 @@ test('an app gets the original bytes, and a signature the Standard Webhooks libr
   expect(() => new Webhook(delivery.signingSecret).verify(seen!.body, seen!.headers as Record<string, string>)).not.toThrow();
 });
 
+test("the time an app checks is the database's, not this machine's", async () => {
+  let sentAt: unknown;
+  const url = await listen((response, _, headers) => {
+    sentAt = headers['webhook-timestamp'];
+    response.end();
+  });
+  await send(claimed({ url, startedAt: new Date('2026-12-24T03:00:00.900Z') }), '');
+  expect(sentAt).toBe(String(Date.parse('2026-12-24T03:00:00Z') / 1000));
+});
+
+// 2 KB are kept. Reading on would fill the worker's memory, and hold the app's place for the whole 10 seconds.
+test('an answer that never ends is cut off at once', async () => {
+  const url = await listen((response) => {
+    response.writeHead(200);
+    const more = setInterval(() => response.write('x'.repeat(1024)), 5);
+    response.on('close', () => clearInterval(more));
+  });
+  const answer = await send(claimed({ url }), '');
+  expect(answer).toMatchObject({ status: 200 });
+  expect(answer.responseStart).toHaveLength(2048);
+  expect(answer.durationMs).toBeLessThan(2_000);
+});
+
 test('every try is signed with its own time, under the same id', () => {
   const delivery = claimed({});
-  const [first, second] = [new Date(1_000_000), new Date(2_000_000)].map((now) => requestHeaders(delivery, now));
+  const [first, second] = [new Date(1_000_000), new Date(2_000_000)].map((startedAt) => requestHeaders({ ...delivery, startedAt }));
   expect(first!['webhook-id']).toBe(second!['webhook-id']);
   expect(first!['webhook-signature']).not.toBe(second!['webhook-signature']);
 });
