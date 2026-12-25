@@ -21,6 +21,8 @@ To use your own script: **Practice**, then **Use your own script**, gives an add
 node scripts/load.mjs <that address>             # or add --at-once
 ```
 
+`npm run live` checks the deployed site with 5 requests, and `npm run live -- full` plays the whole story in one practice store. [What they check, and what they cost on the free plans](docs/LIVE-TESTS.md).
+
 ## Run it on your computer
 
 Needs Node 22.12 to 24, Git, and two empty Postgres 15+ databases. We use two free Supabase projects.

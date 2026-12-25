@@ -16,6 +16,9 @@ Thumbs.db
 !.env.example
 
 .vercel/
+
+# The practice store that `npm run live` uses again: whoever has its link can open it.
+.live-test.json
 .claude/settings.local.json
 
 # Private preparation: kept on disk, not published.

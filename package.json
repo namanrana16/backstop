@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:scripts": "node --test scripts/export-sessions.test.mjs",
+    "test:scripts": "node --test scripts/export-sessions.test.mjs scripts/live.test.mjs",
+    "live": "node scripts/live.mjs",
     "sessions": "node scripts/export-sessions.mjs",
     "sessions:check": "node scripts/export-sessions.mjs --check"
   },
