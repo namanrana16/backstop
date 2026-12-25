@@ -10,7 +10,7 @@ describe('the line that says the page is old', () => {
     renderToStaticMarkup(createElement(Stale, { at, offline, error })).replaceAll('&#x27;', "'");
 
   test('offline, with no request having failed', () => {
-    expect(render(true)).toMatch(/role="status"[^>]*>You're offline\. This is how things stood at .+:05\. It updates by itself when you're back\./);
+    expect(render(true)).toMatch(/role="status"[^>]*>You're offline\. This is how things stood at .+:05\. It updates by itself when you're back\. Pages open again then too\./);
   });
   test('offline is said first, whatever failed before', () => {
     expect(render(true, new RequestError(503, 'Down.'))).toContain("You're offline.");

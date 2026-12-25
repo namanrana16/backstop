@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 import { Button } from '@/components/Button';
-import { clock, request, retryOptions, useAction } from '@/components/live';
+import { clock, request, retryOptions, useAction, useOffline } from '@/components/live';
 import { Name } from '@/components/Name';
 import { useStore } from '@/components/Shell';
 import { RECORD_DAYS, RESEND_AT_ONCE } from '@/lib/engine/policy';
@@ -83,8 +83,11 @@ function Events() {
     document.title = 'Events, Backstop';
   }, []);
 
-  // The last answer stays on screen while the next one loads, but not beside times that can't match anything.
-  const data = backwards ? undefined : pages;
+  const offline = useOffline();
+  // The last answer stays on screen while the next one loads, but not beside times that can't match anything,
+  // nor under a filter whose own answer isn't coming.
+  const stuck = pages?.[0]?.path !== firstPage && (offline || Boolean(error));
+  const data = backwards || stuck ? undefined : pages;
   // Rows of the last filter may stay for a moment. A button that sends must never show the count of another filter.
   const turnedDown = data?.[0]?.path === firstPage ? data[0].turnedDown : undefined;
   const events = data?.flatMap((page) => page.events) ?? [];
@@ -98,6 +101,19 @@ function Events() {
   const apps = [...columns.values()];
   const chosen = columns.get(filter.app);
   const more = data?.at(-1)?.more ?? false;
+  const list = useRef<HTMLOListElement>(null);
+  const older = useRef<HTMLButtonElement>(null);
+  // The last row when she asked for older ones. The button moves below the new rows, or is gone after the last of them,
+  // and the keyboard focus with it. It goes to the first new row instead, unless she has moved on meanwhile.
+  const lastBefore = useRef<string>(null);
+  useEffect(() => {
+    const next = events.findIndex((event) => event.id === lastBefore.current) + 1;
+    if (!next || next >= events.length) return;
+    lastBefore.current = null;
+    if ([older.current, document.body].includes(document.activeElement as HTMLElement)) {
+      list.current?.children[next]?.querySelector('a')?.focus({ preventScroll: true });
+    }
+  });
   return (
     <div className={styles.page}>
       <h1>Events</h1>
@@ -145,8 +161,9 @@ function Events() {
         </p>
       )}
 
+      {stuck && !error && <p role="alert">This list can&apos;t be fetched while you&apos;re offline.</p>}
       {error && <p role="alert">{error.message}</p>}
-      {isLoading && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
+      {isLoading && !stuck && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
       {data && events.length === 0 && <Nothing search={filter.q} timed={Boolean(filter.from || filter.to)} filtered={filtered} clear={() => change({ q: '', app: '', state: '', from: '', to: '' })} />}
       {events.length > 0 && (
         <div className={styles.table}>
@@ -158,7 +175,7 @@ function Events() {
               {apps.map((app) => <span key={app.id}>{app.name}</span>)}
             </span>
           </div>
-          <ol className={styles.list}>
+          <ol ref={list} className={styles.list}>
           {events.map((event) => (
             <Row key={event.id} event={event} apps={apps} href={`/w/${token}/events/${event.id}`} />
           ))}
@@ -166,7 +183,14 @@ function Events() {
         </div>
       )}
       {more && (
-        <Button busy={isValidating && data?.length !== size} onClick={() => setSize(size + 1)}>
+        <Button
+          ref={older}
+          busy={isValidating && data?.length !== size}
+          onClick={() => {
+            lastBefore.current = events.at(-1)?.id ?? null;
+            setSize(size + 1);
+          }}
+        >
           {data?.length !== size ? 'Fetching older events' : 'Show 50 older events'}
         </Button>
       )}

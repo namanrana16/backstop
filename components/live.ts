@@ -127,24 +127,30 @@ function followFocus(pressed: Element, changed: () => HTMLElement | null, looks 
  */
 export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>, changed?: () => HTMLElement | null) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Error | null>(null);
+  // "Check your connection" is old news once it is back. What the server said still holds.
+  useEffect(() => {
+    const forget = () => setProblem((last) => (last instanceof RequestError && last.status === 0 ? null : last));
+    window.addEventListener('online', forget);
+    return () => window.removeEventListener('online', forget);
+  }, []);
   const run = async (...args: A): Promise<boolean> => {
     if (busy) return false;
     const pressed = document.activeElement;
     setBusy(true);
-    setError(null);
+    setProblem(null);
     try {
       await action(...args);
       return true;
-    } catch (problem) {
-      setError((problem as Error).message);
+    } catch (failure) {
+      setProblem(failure as Error);
       return false;
     } finally {
       setBusy(false);
       if (pressed && changed) followFocus(pressed, changed);
     }
   };
-  return { run, busy, error };
+  return { run, busy, error: problem?.message ?? null };
 }
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();

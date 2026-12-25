@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PracticeMode } from '@/lib/types';
 import type { NowView } from '@/lib/view';
 import { Button } from './Button';
@@ -80,17 +80,22 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
       event.preventDefault();
       const search = document.getElementById('search');
       if (search) search.focus();
-      else router.push(`/w/${token}/events#search`);
+      else if (!offline) router.push(`/w/${token}/events#search`);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [panel, close, router, token]);
+  }, [panel, close, router, token, offline]);
+
+  // Offline, a link would end on the browser's own error page, and what is on screen would be gone. The line at the top says so.
+  const stay = (event: MouseEvent) => {
+    if (offline && (event.target as Element).closest('a')) event.preventDefault();
+  };
 
   if (error?.status === 404) return <Missing />;
 
   return (
     <Store.Provider value={{ token, api, now, refresh, modes, openPanel: () => setPanel(true) }}>
-      <div className={panel ? `${styles.frame} ${styles.withPanel}` : styles.frame}>
+      <div className={panel ? `${styles.frame} ${styles.withPanel}` : styles.frame} onClickCapture={stay}>
         <div className={styles.main}>
           <header className={styles.header}>
             <Link href={`/w/${token}`} className={styles.name}>

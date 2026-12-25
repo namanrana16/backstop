@@ -82,7 +82,7 @@ function Practice() {
     setBefore(now?.events ?? 0);
     const { sent, accepted, saved, refused } = await post<Burst>('burst');
     const others = Object.entries(refused).map(([status, n]) => `${n} answered ${status}`).join(', ');
-    setReport(`${sent} sent, ${accepted} accepted, ${saved} found in the database, ${accepted - saved} missing.${others ? ` ${others}.` : ''}`);
+    setReport(`${sent} sent, ${accepted} answered 200, ${saved} found in the database, ${accepted - saved} missing.${others ? ` ${others}.` : ''}`);
   });
   const reset = useAction(async () => {
     await post('reset');

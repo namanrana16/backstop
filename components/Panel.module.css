@@ -17,6 +17,11 @@
   border-bottom: 1px solid var(--rule);
 }
 
+.head h2,
+.head :global(.button) {
+  white-space: nowrap;
+}
+
 .head h2 {
   margin-right: auto;
   font-size: var(--text-l);
