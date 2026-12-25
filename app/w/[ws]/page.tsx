@@ -36,7 +36,7 @@ export default function NowPage() {
         </section>
       )}
       <AlsoHeld apps={alsoHeld(now, sentence)} at={now.at} />
-      <AppCopies apps={now.apps} at={now.at} handled={leadAsks} paused={sentence.tone === 'paused'} />
+      <AppCopies apps={now.apps} at={now.at} handled={leadAsks} alerts={now.alerts} paused={sentence.tone === 'paused'} />
       {now.events > 0 && <FollowUpList followUp={now.followUp} apps={now.apps} />}
     </div>
   );
