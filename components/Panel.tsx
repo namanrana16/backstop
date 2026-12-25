@@ -162,7 +162,7 @@ const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'working', label: 'Working', next: '' },
   { mode: 'failing', label: 'Failing (503)', next: `Now send something. We keep trying until you switch it back, or it recovers by itself after ${PRACTICE_MODE_MINUTES} minutes. You’re told if an event has waited 30.` },
   { mode: 'slow', label: 'Slow (8 seconds)', next: 'Now send something. It gets there, and the other app doesn’t wait for it.' },
-  { mode: 'turning_down', label: 'Turning events down (422)', next: 'Now send something. It will need you, and you can send it again.' },
+  { mode: 'turning_down', label: 'Turning events down (422)', next: 'Now send something. It will need you, and you can send it again. The first message waits 15 seconds, in case more follow.' },
   { mode: 'refusing', label: 'Refusing (401)', next: 'Now send something. You’ll be told in about 10 seconds.' },
 ];
 

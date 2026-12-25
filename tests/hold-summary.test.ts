@@ -221,6 +221,7 @@ test('a summary that fails to be chosen does not cost her the other messages', a
   await comeBack();
   await sendEvents(pool, store, 1);
   await drain(pool, store.analytics, 422);
+  await elapse(pool, 15);
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   await withTrigger(pool, 'alerts', 'update', `if new.kind = 'held' then raise exception 'boom'; end if`, run);
   expect(logged).toHaveBeenCalled();

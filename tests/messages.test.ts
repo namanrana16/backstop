@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { closeAppAlert, openAppAlert, sweepAlerts } from '@/lib/engine/alerts';
-import { claim, dismiss, sendAllAgain } from '@/lib/engine/lane';
+import { claim, dismiss, dismissAll, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
 import { receive } from '@/lib/engine/receive';
 import { answer as answerClaims, drain, json, sendEvent, sendEvents, sendMessages, stripeHeaders } from './engine-helpers';
@@ -46,11 +46,14 @@ const close = async () => {
 const run = () => sendMessages(pool, site);
 const answerAll = async (status: number) => answerClaims(pool, await claim(pool, store.orders), status);
 const HOUR = 3600;
+/** After this the message about events turned down has waited for the rest. */
+const SETTLED = 15;
 const dashboard = async () => readNow(pool, (await findWorkspace(pool, store.token))!);
 
 test('a queued retry and another 422 never send an all-clear, acceptance sends one', async () => {
   await sendEvent(pool, store);
   await drain(pool, store.orders, 422);
+  await elapse(pool, SETTLED);
   await run();
   for (const [version, status] of [['1', 422], ['2', 200]] as const) {
     await sendAllAgain(pool, store.workspaceId, store.orders, version);
@@ -64,21 +67,67 @@ test('a queued retry and another 422 never send an all-clear, acceptance sends o
   expect(received[1]).toContain('Nothing');
 });
 
-test('a new rejection holds back an earlier resolution through the cooldown', async () => {
-  await sendEvent(pool, store);
-  await drain(pool, store.orders, 422);
+describe('an event turned down after she dealt with the earlier ones', () => {
+  const turnedDown = async () => {
+    await sendEvent(pool, store);
+    await drain(pool, store.orders, 422);
+    await elapse(pool, SETTLED);
+    await run();
+  };
+  const sentAgain = async () => {
+    await sendAllAgain(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectionVersion);
+    await drain(pool, store.orders, 200);
+  };
+  const handled = async () => {
+    expect(await dismissAll(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectedAsOf!)).toBe(1);
+  };
+
+  // The first all-clear has gone out, so the second one waits its hour. That silence must not hide the third event.
+  test.each([['handled it', handled], ['sent it again', sentAgain]])('is told, also when she %s and that all-clear still waits', async (_, deal) => {
+    await turnedDown();
+    await sentAgain();
+    await run();
+    expect(received).toHaveLength(2);
+    await turnedDown();
+    await deal();
+    await run();
+    expect(received).toHaveLength(3);
+    await turnedDown();
+    expect(received).toHaveLength(4);
+    expect(received[3]).toMatch(/^Orders app turned down 1 event with 422/);
+    expect((await dashboard()).alerts[0]?.message).toBe('sent');
+  });
+
+  test('takes the place of an all-clear that had not gone out', async () => {
+    await turnedDown();
+    await sentAgain();
+    await turnedDown();
+    expect(received).toEqual([expect.stringContaining('turned down 1 event'), expect.stringContaining('turned down 1 event')]);
+    await sentAgain();
+    await run();
+    await run();
+    expect(received).toHaveLength(3);
+    expect(received[2]).toMatch(/^Nothing that Orders app turned down is left/);
+  });
+
+  test('waits while the earlier ones still need her', async () => {
+    await turnedDown();
+    await turnedDown();
+    expect(received).toHaveLength(1);
+  });
+});
+
+test('the message about events turned down waits 15 seconds for the rest, so its number is right', async () => {
+  for (const [n, wait] of [[2, 7], [5, 7], [3, 1]] as const) {
+    await sendEvents(pool, store, n);
+    await drain(pool, store.orders, 422);
+    await run();
+    expect(received).toEqual([]);
+    expect((await dashboard()).alerts[0]?.message).toBe('sending');
+    await elapse(pool, wait);
+  }
   await run();
-  await sendAllAgain(pool, store.workspaceId, store.orders, '1');
-  await drain(pool, store.orders, 200);
-  await sendEvent(pool, store);
-  await drain(pool, store.orders, 422);
-  await run();
-  expect((await dashboard()).alerts[0]?.message).toBe('cooldown');
-  expect(received).toHaveLength(1);
-  await sendAllAgain(pool, store.workspaceId, store.orders, '2');
-  await drain(pool, store.orders, 200);
-  await run();
-  expect(received).toHaveLength(2);
+  expect(received).toEqual([expect.stringMatching(/^Orders app turned down 10 events with 422/)]);
 });
 
 test('one message when an alert opens and one when it closes, with a link', async () => {
@@ -305,6 +354,7 @@ test('a failed message is tried again each minute, and given up after an hour', 
 const turnDown = async (n: number) => {
   await sendEvents(pool, store, n);
   await drain(pool, store.orders, 422);
+  await elapse(pool, SETTLED);
 };
 
 describe('an open alert speaks up again', () => {

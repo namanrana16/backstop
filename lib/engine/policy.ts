@@ -18,6 +18,8 @@ export const OVERDUE_SECONDS = 30 * 60;
 export const REPEAT_WHEN_TIMES = 2;
 /** ...and this long after that. Also the least time between two openings of the same alert. */
 export const REPEAT_AFTER_SECONDS = 60 * 60;
+/** A bad release turns down one event after another. The message about it waits for the rest, so that it has the number right. */
+export const TURNED_DOWN_SETTLES_SECONDS = 15;
 /** How long a failing message is tried, counted from its first failure. */
 export const MESSAGE_TRIED_FOR_SECONDS = 60 * 60;
 /** A shorter hold heals before she could do anything, so no message tells of it. */

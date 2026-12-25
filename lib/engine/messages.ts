@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { alertMessage } from '../sentence';
 import type { AlertKind } from '../types';
-import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES } from './policy';
+import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES, TURNED_DOWN_SETTLES_SECONDS } from './policy';
 import { addressOf, post, type Recipient } from './post';
 import { sendSummary, takeSummaries } from './summaries';
 
@@ -33,10 +33,14 @@ export const exhausted = `al.first_failed_at <= now() - ${seconds(MESSAGE_TRIED_
 const sameAs = (other: string) => `${other}.kind = al.kind and ${other}.id <> al.id
     and ${other}.app_id is not distinct from al.app_id and ${other}.source_id is not distinct from al.source_id`;
 
-/** She heard of the last one within the hour, and no all-clear since. After an all-clear a relapse is news. */
+/**
+ * She heard of the last one within the hour, and no all-clear since. After an all-clear a relapse is news.
+ * So it is after she dealt with what was turned down: only she can close that alert, and its all-clear may still wait.
+ */
 export const coolingDown = `al.open_sent_at is null and exists (
   select 1 from alerts earlier where ${sameAs('earlier')}
-    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)} and earlier.close_sent_at is null)`;
+    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)} and earlier.close_sent_at is null
+    and not (al.kind = 'turned_down' and earlier.closed_at is not null))`;
 
 // Read a status only when every remaining rejection has the same cause.
 export const rejectionSummary = `left join lateral (
@@ -56,7 +60,8 @@ export const alertCount = `(case al.kind
 end)::int`;
 
 // An open alert has something to say: for the first time, again after a failure, or because it got much worse.
-const opening = `(al.open_sent_at is null and al.first_failed_at is null)
+const opening = `(al.open_sent_at is null and al.first_failed_at is null
+    and (al.kind <> 'turned_down' or al.opened_at <= now() - ${seconds(TURNED_DOWN_SETTLES_SECONDS)}))
   or al.first_failed_at > now() - ${seconds(MESSAGE_TRIED_FOR_SECONDS)}
   or (${alertCount} >= ${REPEAT_WHEN_TIMES} * coalesce(al.told_count, 1)
     and greatest(al.open_sent_at, al.first_failed_at + ${seconds(MESSAGE_TRIED_FOR_SECONDS)}) <= now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
