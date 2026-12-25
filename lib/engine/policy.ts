@@ -94,6 +94,8 @@ export const PRACTICE_EVENTS = 5_000;
 export const PRACTICE_BYTES = 5 * MB;
 /** All stores together. Leaves room in a 500 MB database to finish what was accepted. */
 export const ALL_PRACTICE_BYTES = 300 * MB;
+/** Above this, a store nobody has visited for a day makes room for others. Otherwise it stays for a week. */
+export const PRACTICE_CROWDED_BYTES = 240 * MB;
 /** Their stores together also hold at most ten times PRACTICE_BYTES (migration 007), so 50 of those 300 MB. */
 export const STORES_PER_VISITOR_A_DAY = 10;
 /** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */

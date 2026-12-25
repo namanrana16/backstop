@@ -452,4 +452,24 @@ describe('cleaning up', () => {
     expect(await left()).toEqual([recent.workspaceId, real.workspaceId].sort());
     expect(await count(pool, 'events')).toBe(2);
   });
+
+  // Six visitors can fill the space of all practice stores. Then everyone else's samples are refused.
+  test.each([[240, ['day old', 'real', 'week old']], [241, ['real', 'today']]])('with %i MB in all practice stores', async (mb, expected) => {
+    const ages: Record<string, string> = { 'week old': '6 days', 'day old': '25 hours', today: '23 hours', real: '400 days' };
+    const names = new Map<string, string>();
+    for (const [name, ago] of Object.entries(ages)) {
+      if (name === 'today' && mb === 240) continue;
+      const { workspaceId } = await createStore(pool);
+      names.set(workspaceId, name);
+      await pool.query('update workspaces set last_seen_at = now() - $2::interval, practice = $3 where id = $1', [workspaceId, ago, name !== 'real']);
+    }
+    await pool.query('insert into worker_status (practice_bytes) values ($1)', [mb * 1024 * 1024]);
+    const { workspaceId: expired } = await createStore(pool);
+    await pool.query(`update workspaces set last_seen_at = now() - interval '8 days' where id = $1`, [expired]);
+
+    start();
+    const left = async () => (await pool.query('select id from workspaces')).rows.map((row) => row.id as string);
+    await eventually('the cleanup has run', 4_000, async () => !(await left()).includes(expired));
+    expect((await left()).map((id) => names.get(id)).sort()).toEqual(expected);
+  });
 });

@@ -127,7 +127,7 @@ function Missing() {
   return (
     <main className={styles.missing}>
       <h1>This workspace doesn&apos;t exist, or it was cleared.</h1>
-      <p>Practice stores are removed 7 days after the last visit. Check the address if you copied it by hand. A link that got out may have been replaced: ask whoever runs this Backstop.</p>
+      <p>Practice stores are removed 7 days after the last visit, or after one day when there is little room. Check the address if you copied it by hand. A link that got out may have been replaced: ask whoever runs this Backstop.</p>
       <Button primary busy={open.busy} onClick={open.run}>
         Open a new practice store
       </Button>
