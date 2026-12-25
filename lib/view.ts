@@ -23,8 +23,9 @@ export interface AppView {
   rateLimited: boolean;
   oldestOpen: string | null;
   nextTry: string | null;
-  /** The latest hold that ended in the last 7 days. */
-  lastHold: { from: string; to: string } | null;
+  /** The latest hold that ended in the last 7 days. `waited` is how many of `acceptedLate` it held up. `later` is how many
+   * of the rest were in trouble after it: see `inTroubleAfter`. */
+  lastHold: { from: string; to: string; waited: number; later: number } | null;
   acceptedLate: number;
 }
 

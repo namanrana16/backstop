@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { CUSTOMER_KEY } from '../followup';
+import { CUSTOMER_KEY, waitedThrough } from '../followup';
 import { holdSummary, type EndedHold } from '../sentence';
 import { HOLD_IS_NEWS_SECONDS, HOLD_SETTLES_SECONDS, HOLD_WORTH_TELLING_SECONDS, MESSAGE_TRIED_FOR_SECONDS, REPEAT_AFTER_SECONDS } from './policy';
 import { addressOf, post, type Recipient } from './post';
@@ -44,12 +44,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
                 case when a.customers_notice then count(distinct ${CUSTOMER_KEY})::int else 0 end as customers
          from deliveries d join events e on e.id = d.event_id
          where d.app_id = a.id and d.state <> 'dismissed' and exists (
-           -- In line before that hold ended, and not settled before it began. If she has sent it again since, it is in
-           -- line from then on, so then its tries say whether it was settled.
-           select from untold hold where hold.app_id = a.id
-             and (d.queued_at < hold.closed_at or (d.generation > 0 and d.created_at < hold.closed_at and not exists (
-               select from attempts t where t.delivery_id = d.id and t.result in ('accepted', 'turned_down') and t.finished_at < hold.opened_at)))
-             and coalesce(d.accepted_at, case when d.state = 'needs_you' then d.last_failed_at end, 'infinity') >= hold.opened_at)
+           select from untold hold where hold.app_id = a.id and ${waitedThrough('hold')})
        ) waited
        where a.held_at is null and a.last_result <> 'refusing'
          and (w.practice or w.alert_url is not null)

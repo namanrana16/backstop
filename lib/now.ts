@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { NEWEST_FAILURE } from './events';
-import { ACCEPTED_LATE, followUp } from './followup';
+import { ACCEPTED_LATE, followUp, inTroubleAfter, waitedThrough } from './followup';
 import { RECORD_DAYS, TURNED_AWAY_SHOWN_MINUTES } from './engine/policy';
 import { alertCount, coolingDown, exhausted, rejectionSummary } from './engine/messages';
 import type { AlertView, AppView, NowView } from './view';
@@ -76,7 +76,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
             case when a.practice_mode is null then null when a.practice_until > now() then a.practice_mode else 'working' end as mode,
             open.count as open, open.sending, open.oldest, settled.needs_you, settled.rejected_as_of, settled.extra_failed, settled.dismissed, settled.late,
             greatest(case when a.held_at is not null then a.next_probe_at else open.next_try end, a.resume_after) as next_try,
-            hold.opened_at as hold_from, hold.closed_at as hold_to
+            hold.opened_at as hold_from, hold.closed_at as hold_to, waited.count as waited, waited.later
      from apps a
      cross join lateral (
        select count(*)::int as count, count(*) filter (where state = 'sending')::int as sending,
@@ -91,6 +91,12 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
      left join lateral (
        select opened_at, closed_at from alerts where app_id = a.id and kind = 'held' and closed_at > now() - interval '${RECORD_DAYS} days'
        order by closed_at desc limit 1) hold on true
+     left join lateral (
+       select count(*) filter (where held_up)::int as count,
+              count(*) filter (where not held_up and troubled)::int as later
+       from (select ${waitedThrough('hold')} as held_up, ${inTroubleAfter('hold')} as troubled
+             from deliveries d where d.app_id = a.id and ${ACCEPTED_LATE}) late
+     ) waited on hold.opened_at is not null
      where a.workspace_id = $1 and a.removed_at is null order by a.created_at, a.id`,
     [workspaceId],
   );
@@ -112,7 +118,7 @@ async function readApps(pool: pg.Pool, workspaceId: string): Promise<AppView[]> 
     rateLimited: row.rate_limited,
     oldestOpen: row.oldest?.toISOString() ?? null,
     nextTry: row.next_try?.toISOString() ?? null,
-    lastHold: row.hold_from ? { from: row.hold_from.toISOString(), to: row.hold_to.toISOString() } : null,
+    lastHold: row.hold_from ? { from: row.hold_from.toISOString(), to: row.hold_to.toISOString(), waited: row.waited, later: row.later } : null,
     acceptedLate: row.late,
   }));
 }

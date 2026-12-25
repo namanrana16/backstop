@@ -207,26 +207,34 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
 
   const late = apps.filter((app) => app.acceptedLate > 0).sort((a, b) => b.acceptedLate - a.acceptedLate);
   const othersLate = (n: number) => (n > 0 ? ` ${count(n, 'other app')} took some events late.` : '');
+  // Not "everything", if something was dismissed: that one never arrived.
+  const arrived = view.dismissed ? '' : 'Everything has arrived. ';
   // Its last answer may have been a no, to an event she has since handled herself.
   const back = apps.filter((app) => app.lastHold && (app.lastStatus ?? 0) >= 200 && app.lastStatus! < 300).sort((a, b) => b.lastHold!.to.localeCompare(a.lastHold!.to))[0];
   if (back?.lastHold) {
-    const { from, to } = back.lastHold;
+    const { from, to, waited, later } = back.lastHold;
     const seconds = secondsBetween(from, to);
     // Two equal times say nothing, so a short one is a length. An older one needs its date as well.
     const old = secondsBetween(to, at) > 24 * 60 * 60;
     const when = seconds < 120 ? `for ${duration(seconds)}${old ? ` on ${clock(from)}` : ''}` : `from ${clock(from)} to ${clock(to)}`;
+    const lateBefore = lateText(waited, back.acceptedLate - later);
+    if (later) {
+      return {
+        tone: 'back',
+        text: `${arrived}${count(later, 'event')} reached ${back.name} late.`,
+        detail: `Before that, deliveries were on hold ${when}. ${lateBefore}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.replace('  ', ' '),
+      };
+    }
     return {
       tone: 'back',
       text: `${back.name} is back. Deliveries were on hold ${when}.`,
-      detail: `${back.acceptedLate ? `${count(back.acceptedLate, 'event')} ${back.acceptedLate === 1 ? 'was' : 'were'} accepted late in the last ${RECORD_DAYS} days.` : ''}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.trim(),
+      detail: `${lateBefore}${othersLate(late.filter((app) => app !== back).length)} Nothing is outstanding.`.trim(),
     };
   }
   if (late[0]) {
-    // Not "everything", if something was dismissed: that one never arrived.
-    const all = view.dismissed ? '' : 'Everything has arrived. ';
     return {
       tone: 'back',
-      text: `${all}${count(late[0].acceptedLate, 'event')} reached ${late[0].name} late.`,
+      text: `${arrived}${count(late[0].acceptedLate, 'event')} reached ${late[0].name} late.`,
       detail: `That was in the last ${RECORD_DAYS} days.${othersLate(late.length - 1)} Nothing is outstanding.`,
     };
   }
@@ -239,6 +247,16 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     text: 'All quiet.',
     detail: quietDetail(view),
   };
+}
+
+/** `waited` are those the last hold held up. The others were late for another reason, and must not pass for part of it. */
+function lateText(waited: number, all: number): string {
+  if (!all) return '';
+  const others = all - waited;
+  if (!waited) return `${count(all, 'event')} ${all === 1 ? 'was' : 'were'} accepted late in the last ${RECORD_DAYS} days.`;
+  const lead = `${count(waited, 'event')} waited and ${waited === 1 ? 'was' : 'were'} accepted late.`;
+  if (!others) return lead;
+  return `${lead} ${count(others, 'other')} ${others === 1 ? 'was accepted late at another time' : 'were accepted late at other times'} in the last ${RECORD_DAYS} days.`;
 }
 
 export const heldText = (app: AppView) => `${app.name} isn't accepting events (${app.lastStatus ?? 'no answer'}).`;
