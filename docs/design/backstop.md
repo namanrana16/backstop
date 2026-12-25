@@ -81,6 +81,8 @@ Two screens, an event page and one panel.
 
 **Now.** The sentence. Cards that need her. One row per app, with its state and next try. The follow-up list.
 
+A row never sounds better than the sentence. While an app has an open refusing or overdue alert, its row says "1 event safe here", with its last answer and the next try, and not "on the way". A refusal is an alert after two answers, but a hold needs two different events (5.3), so one event alone gives the first without the second.
+
 **Events.** Newest first, 50 at a time. Filter by app, state ("Accepted late" is one of them, and means the same as in section 6: in the last 7 days) and when an event **arrived** here (`received_at`), which is not when it was delivered or failed. Search by customer name, email, order or event id, because Riya's morning starts with a customer's name. Times are picked in her own time zone. The address keeps the exact moment, so a link means the same to someone elsewhere. "To 09:20" means before 09:21, so nothing in the last minute is dropped. A time without a zone is refused, never taken for UTC. When clocks go back, the repeated hour means its first pass. With one app and Needs you chosen, the page offers to send exactly these events again.
 
 **Event.** A readable summary, one timeline per app with the last 100 attempts and a count of all, the payload (fetched only when opened, with size, copy and wrap), the headers. "Send again" per app. While the event waits, "Try Orders app now": it does what "Try now" does on Now, for everything that app is waiting for, so it names the app and not the event.
@@ -103,7 +105,7 @@ Show the first line that is true:
 | Requests we turned away | 6 requests to your Stripe address had a signature that doesn't match. We turned them away. If you changed the secret at Stripe, whoever runs Backstop has to change it here too. <br>In a practice store, where secrets are made up: where to copy it from. <br>or: 1 request to your GitHub address was over 4 MB, so we couldn't keep it. Look for it in GitHub's own list of deliveries. <br>Custom has no such list: Whatever sent it was told so (413). |
 | A lane is held | Orders app isn't accepting events (503). 37 are safe here and will go out when it's back. You don't need to do anything. |
 | Undelivered events, nothing wrong yet | 4 events on their way to Orders app. Next try in 8 s. |
-| Held in the last 7 days, now clear | Orders app is back. Deliveries were on hold from 02:14 to 02:34. 37 events were accepted late. (Under 2 minutes: "for 22 seconds". Not if its last answer was a no) |
+| Held in the last 7 days, now clear | Orders app is back. Deliveries were on hold from 02:14 to 02:34. 37 events waited and were accepted late. (Under 2 minutes: "for 22 seconds". Not if its last answer was a no) <br>Late events that this hold didn't delay are counted apart: 8 events waited and were accepted late. 100 others were accepted late at other times in the last 7 days. <br>If events were in trouble after it and are accepted by now, those go first: Everything has arrived. 100 events reached Orders app late. Before that, deliveries were on hold for 22 seconds. 8 events waited and were accepted late. <br>In trouble means that, since the hold ended, the event was turned down, or refused twice, or that it took over 30 minutes: what would have raised an alert. One failed try isn't. Events that waited for the hold count as those, whatever happened to them afterwards. <br>If nothing that waited was accepted, only the total for 7 days is given. |
 | Something arrived late in the last 7 days, with no hold | Everything has arrived. 1 event reached Orders app late. |
 | No events yet | Nothing has arrived yet. **[Send a sample payment]** |
 | Everything delivered | All quiet. 214 events in the last 24 hours, all accepted. <br>If some were dismissed, by her or with a removed app: 214 events in the last 24 hours. 3 were marked as handled, and the rest were accepted. |
@@ -118,6 +120,8 @@ The advice for a refusing app follows the status. 401 and 403: check its signing
 
 A held app that the sentence isn't about gets a line of its own below, under "Also on hold". Not under "Also needs you": it doesn't.
 
+"Waited" follows the same condition as the message about an ended hold (5.4): in line before that hold ended, and not settled before it began. The sentence names only the latest hold, so it counts only that one's. A message about two holds counts both.
+
 The record of a healed outage stays 7 days, or until the store is emptied. Riya may open this the morning after, or after a weekend, and it is what tells her whom to write to. "All quiet" is never said while there is a late event in it.
 
 With several apps in the same state, name the one that has been in it longest and add "and 1 other app". "All accepted" may only be shown when nothing is undelivered. The next try is `next_probe_at` for a held app, otherwise the later of the earliest `next_try_at` and `resume_after`. When that is now or past, say "Sending now" instead of a countdown.
@@ -131,7 +135,7 @@ Senders choose what is in an event, so no content may break a page. The payload 
 | First load | Ruled empty lines in the final layout, no spinner |
 | Refresh | Old data stays. Nothing flickers |
 | Refresh fails | "Can't reach Backstop. This is how things stood at 08:41. Trying again." Old data stays |
-| The browser is offline | "You're offline. This is how things stood at 08:41. It updates by itself when you're back." At once: a browser that is offline stops asking, so no refresh ever fails |
+| The browser is offline | "You're offline. This is how things stood at 08:41. It updates by itself when you're back." At once: a browser that is offline stops asking, so no refresh ever fails. The line stays at the top while the page scrolls, and links do nothing until then: "Pages open again then too." They would lead to the browser's own error page |
 | Any button | Disabled with its own progress text ("Sending 100: 40 of 100"). If the button is gone afterwards, the keyboard focus goes to what it changed: the sentence, or the app on the event page |
 | A question ("Not yet", "Leave it") | The safe answer has the focus, and `Esc` gives it. The question stays while the page refreshes |
 | No results | "No event matches 'priya'. Search covers customer, order and event id." |
@@ -189,16 +193,17 @@ After a failure wait 5 s, 15 s, 30 s, then 60 s between tries until it has waite
 | Alert | Opens | Closes |
 |---|---|---|
 | Refusing | An app's last two answers were both "refusing" | It accepts an event or turns one down. A timeout, a 5xx or a 429 proves nothing about a wrong secret or address, so the alert stays |
-| Turned down | Any delivery "needs you" | None left |
+| Turned down | Any delivery "needs you" that the app never accepted | None left |
 | Overdue | Any delivery still undelivered after 30 minutes, whatever the reason | None left |
 | Signatures | A source refused a signature in the last 24 hours, and has had no good request since | A good request arrives, or 24 hours pass |
 | Too large | A source refused a request for its size in the last 24 hours | 24 hours pass. A later good request doesn't bring the lost one back |
 
-Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes. A failed message never holds up deliveries. It is tried again every minute for an hour, counted from its first failure. Time an all-clear spends waiting doesn't count.
+Each card says what we know, what to do, and has the button for it. For events turned down it also shows the app's own reason, taken from its answer: "Fix the cause" is no help without it. One message goes out when an alert opens and one when it closes. The one about events turned down waits 15 seconds first: a bad release turns down one event after another, and "2 events" would be old before she has read it. A failed message never holds up deliveries. It is tried again every minute for an hour, counted from its first failure. Time an all-clear spends waiting doesn't count.
 
-**The last message must not leave her believing something false.** An app that goes wrong, recovers and goes wrong again within the hour would otherwise end on "has stopped answering 401". Four rules, for each app and alert:
+**The last message must not leave her believing something false.** An app that goes wrong, recovers and goes wrong again within the hour would otherwise end on "has stopped answering 401". Five rules, for each app and alert:
 
-- An opening waits if another went out in the last hour, **unless an all-clear has followed that one**, or she has dismissed what it was about. A relapse is news.
+- An opening waits if another went out in the last hour, **unless an all-clear has followed that one**, or, for a refusing app, she has dismissed everything it was waiting for. A relapse is news.
+- **An opening about events turned down doesn't wait once the earlier alert has closed**, whether or not its all-clear went out. That alert closes when she sends the events again and they are accepted, or when she handles them. Either way she believes it is dealt with, and the all-clear may be waiting its own hour, so silence would leave her wrong. It can't fill her phone: each message needs a press of hers first. While the alert is open, the count must double as below.
 - An all-clear waits until an hour after the last one, so an app that goes back and forth all day can't fill her phone. If it is well again after a relapse, she hears so up to an hour late. Being told too late that it is well does less harm than being told wrongly.
 - An all-clear never goes out while the same alert is open again. If that one was mentioned too, its own all-clear is enough. For a refusing app the latest answer must also be a yes or a no to an event: one 401 raises no alert, but it is no all-clear either.
 - The signatures all-clear needs proof: a good request after the last bad one. If 24 hours pass with neither, the message says that instead, because a wrong secret and a quiet day look the same from here.
@@ -475,8 +480,9 @@ Keep only useful headers: content type, user agent, and the sender's own. Never 
 |---|---|
 | 5,000 events or 5 MB a store, then 429 with a plain reason | 100 sample events come to about 0.4 MB. One event of 4 MB still fits |
 | 300 MB in all stores together, then 429 | Leaves room in a 500 MB database to finish what was accepted. Not the size of the database, which doesn't shrink when events are deleted |
-| 5,000 tries caused by the buttons in a store, then those answer 429 | Every try is kept, and none of the limits above counts it. By pressing them all day one visitor could have filled the database, which real stores share. Our own retries don't count: a hold tries one event at a time, and a practice app works again after 45 minutes |
+| 5,000 tries caused by the buttons in a store, then those answer 429. Checked before each press, so the last press may go over | Every try is kept, and none of the limits above counts it. By pressing them all day one visitor could have filled the database, which real stores share. Our own retries of a single event don't count. The tries that check a held app do, because they look the same as "Try now" there. On an app that isn't on hold, "Try now" marks the tries it brings forward as made by hand, or it would be a way around this limit. The checks of a held app come to about 60 before a practice app works again after 45 minutes |
 | 10 stores a visitor in 24 hours, and 50 MB in all of theirs together | Stores last a week, so ten a day alone would let one visitor collect 60 and fill the 300 MB. With both it takes six |
+| A store goes 7 days after the last visit, or 24 hours after it while all stores together hold over 240 MB | Checked once an hour. Without the second part, six visitors could keep everyone's samples out for a week. 24 hours, so a store opened in the evening is still there the next morning |
 | 100 stores in 10 minutes, from everyone | A flood from many addresses can keep others out for 10 minutes after it stops, not an hour |
 | 64 MB of events on their way at once, in the worker | Section 13 |
 
@@ -571,7 +577,7 @@ Every result first compares with the app's `last_result` (two refusals in a row 
 
 If the lease has passed to someone else, an acceptance still marks the delivery accepted, because the app has it, and the newer request's result is then ignored. Any other late result only completes its own attempt row.
 
-**If the worker dies mid-delivery**, the lease runs out within 30 s and the delivery is claimed again. The timeline says "We stopped before hearing back", and below it is the next try. The app may have acted on the first copy, so it can receive an event twice. On a normal shutdown the worker stops claiming and gives running requests 10 s.
+**If the worker dies mid-delivery**, the lease runs out within 30 s and the delivery is claimed again. The timeline says "We stopped before hearing back", and below it is the next try. The app may have acted on the first copy, so it can receive an event twice. On a normal shutdown the worker stops claiming and gives running requests 12 s: their own limit of 10, and time to write down the answer.
 
 The 10 s limit is one abort signal covering DNS, connecting, headers and the first 2 KB of the body. The rest of the body is discarded.
 
@@ -582,7 +588,7 @@ The original body, byte for byte, with the original content type, signed by the 
 | Header | Meaning |
 |---|---|
 | `webhook-id` | The event's id. The same on every try, for ever. **Ignore ids you have already processed** |
-| `webhook-timestamp` | Seconds since 1970, fresh each try |
+| `webhook-timestamp` | Seconds since 1970, fresh each try. The moment the try began, by the database's clock: an app refuses a signature that is 5 minutes off, and the worker's own clock may be |
 | `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`. The key is the base64 part of the app's `whsec_` secret |
 | `backstop-source`, `backstop-type`, `backstop-attempt` | For example `stripe`, `payment_intent.succeeded`, `3`. **Not covered by the signature** |
 
@@ -593,6 +599,8 @@ We sign afresh because Stripe's library rejects signatures over 5 minutes old, s
 The practice app checks signatures the way a real one should, because people will copy it: a constant-time comparison of equal lengths, over the raw bytes, nothing older or newer than 5 minutes, and nothing at all while its secret is missing or too short.
 
 Delivery is at least once and unordered. An app should record `webhook-id` in a unique column in the same transaction as its own work.
+
+**A Custom event can say anything.** Its address needs no signature, so whoever has it can send a body that looks like a Stripe payment, and the app gets it under our signature, which only proves that it came through Backstop. So an app must decide by `backstop-source` who an event is from, before it reads the type in the body. We set that header ourselves, from the address the event came to, and no sender can choose it. The Connect panel says so. The signature covers neither that header, so it is only worth as much as the signature check before it, and https between us and the app, which `app` insists on.
 
 **Four of the sender's event headers are passed on**, so that a handler written for the sender still finds them: `X-Shopify-Topic`, `X-Shopify-Shop-Domain` and `X-Shopify-API-Version` from a Shopify source, `X-GitHub-Event` from a GitHub source. Nothing else is, and never a signature, a cookie or anything about who is asking. A Custom source passes on none: anyone who has its address could otherwise send an app something that looks like Shopify's, under our signature. They are **not covered by the signature** either, ours or the sender's, so what is said above about `backstop-type` holds for them too. A handler written for the sender then needs one change: check our signature instead of the sender's. The Connect panel lists every header we send, and a test keeps that list complete.
 
@@ -633,7 +641,7 @@ An app's own secret has nowhere else to be read, so Connect does show it, and hi
 | `POST /api/w/:ws/apps/:id/send-all-again` | Every delivery that needs her. Takes the version of the list she saw. Returns the number |
 | `POST /api/w/:ws/apps/:id/send-these-again` | Body `{ asOf, q, from, to }`, `asOf` as the list gave it. Those that match and were turned down no later than `asOf`, the oldest 1,000. Returns the number |
 | `POST /api/w/:ws/deliveries/:id/dismiss`, `POST /api/w/:ws/apps/:id/dismiss-all` | "I've handled this", and the same for everything the app turned down. The second takes `{ asOf }`, when the newest one she saw was turned down. Both return the number |
-| `POST /api/w/:ws/apps/:id/try-now` | Clears `resume_after`; probe or due now |
+| `POST /api/w/:ws/apps/:id/try-now` | Probe or due now. Does nothing before `resume_after`: the app asked us to wait (5.5) |
 | `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
 | `POST /practice/app/:id`, `POST /practice/inbox/:ws` | The practice apps and inbox |
 | `GET /api/health` | For a monitor outside. 200 if the worker was heard from in the last 60 s, otherwise 503, also when the database can't be reached. Says nothing else: anyone can ask |
@@ -701,9 +709,13 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 42. A removed app gets nothing more and is in no list of apps, nothing it never took is called arrived or accepted, also when an event arrives at the same moment. What waited is handled, its alerts end without a message, other apps notice nothing, and its history stays. Nothing happens without `--yes`, or while something is being sent to it.
 43. `backfill` sends the oldest event first.
 44. Now never says "All quiet" within an hour of turning an event away for lack of room, and says which limit it was. "Start over" clears it.
-45. After 5,000 tries that the buttons caused, a practice store refuses more, whichever button asks. Our own retries don't count.
+45. After 5,000 tries that the buttons caused, a practice store refuses more, whichever button asks, also when it was "Try now" on an app that isn't on hold. Our own retries of a single event don't count.
 46. The message about an ended hold doesn't say "is back" while the app gives newer events no answer, and counts what she sent again meanwhile.
 47. The Events page asks again every 2 seconds, also while the clock beside it redraws the page. Checked in a browser, not in the tests: section 16 has none that open one.
+48. An event turned down after she dealt with the earlier ones is told after the same 15 seconds as any other, also when she handled them and their all-clear is still waiting its hour. One turned down while the earlier alert is open is not.
+49. After an outage and then 100 events turned down and sent again, the sentence is about the 100, then the outage, and counts the two apart. A single retry after an outage doesn't push the outage aside. The message says 100, also when they came one after another for 10 seconds.
+50. With under 240 MB in all practice stores one unseen for 6 days stays. With more, one unseen for 25 hours goes and one seen today stays. An operator's workspace always stays.
+51. `webhook-timestamp` is right when the worker's clock isn't.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 
