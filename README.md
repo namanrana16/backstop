@@ -23,7 +23,7 @@ node scripts/load.mjs <that address>             # or add --at-once
 
 ## Run it on your computer
 
-Needs Node 22.12 or newer, Git, and two empty Postgres 15+ databases. We use two free Supabase projects.
+Needs Node 22.12 to 24, Git, and two empty Postgres 15+ databases. We use two free Supabase projects.
 
 ```
 node scripts/setup.mjs     # packages, .env.local, checks
@@ -134,16 +134,16 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 - **If the worker dies, Riya gets no message about it.** It sends the alerts itself. The site shows "Deliveries are paused on our side" after 20 seconds, but only to someone who looks. Events are still saved, and go out when it is back. Railway restarts it, on the trial at most 10 times. `/api/health` is there so that a monitor outside can tell whoever runs it.
 - **While an app doesn't answer, or answers 5xx, no message is sent for the first 30 minutes.** It usually heals by itself. An app that answers 401, 402, 403, 404, 405, 410, 421 or a redirect twice in a row is set up wrong, or its host is answering for it, and that is told at once. If it was on hold for 5 minutes or more, one message afterwards says how many events waited and how many customers were affected. Now lists them for a week.
 - **While Backstop's own database is down, senders hear 503.** Stripe tries again for up to 3 days, Shopify for about 4 hours. GitHub doesn't, and it lets you resend for 3 days. If it lasted over a minute, Now says afterwards from when to when. That is what the worker saw: nothing can be written during the outage itself, there is no note if the worker was off as well, and one that was restarted in the middle only knows the rest.
-- `remove-app` can't be undone by a command. Add the app again, as a new one. After an update, use it only once the site and the worker are both on the new version: the old one doesn't know that an app can be removed.
+- `remove-app` refuses while something is being sent to the app. For a busy one, run it again, or switch the app off first. It can't be undone by a command. Add the app again, as a new one. After an update, use it only once the site and the worker are both on the new version: the old one doesn't know that an app can be removed.
 - If the database goes silent without closing its connections, senders hear 503 after 15 seconds and the worker recovers by itself.
 - An operator's workspace is never cleaned up.
 - In a workspace with thousands of events, search reads them all.
-- Smaller things we know of are in [review 11](docs/design/reviews/11-end-to-end.md), and what became of each in [review 12](docs/design/reviews/12-remediation.md) and [review 13](docs/design/reviews/13-against-the-brief.md).
+- Smaller things we know of are in [review 11](docs/design/reviews/11-end-to-end.md), and what became of each in [review 12](docs/design/reviews/12-remediation.md), [review 13](docs/design/reviews/13-against-the-brief.md) and [review 14](docs/design/reviews/14-release-gate.md).
 - The hourly cleanup of old practice stores can collide with a delivery to one of them. It then waits another hour.
 
 **Checked, and not checked**
 
-- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 13](docs/design/reviews/13-against-the-brief.md).
+- On the live site: 100 events in 10 seconds, a real 20-minute outage, and turning down 100 events and sending them again. That was before the changes described in [review 07](docs/design/reviews/07-safety-net.md) to [review 14](docs/design/reviews/14-release-gate.md).
 - Only on a test machine: a whole day at a made-up store, with an app's server and our worker switched off in turn (all 162 events reached both apps), the database stopped in the middle of traffic (nothing lost), 100 events at the same moment (all saved), and the worker's memory with the practice space full of 4 MB events (390 MB of the 1 GB it has).
 - In a real browser, but by hand and not in the tests: the header from 320 px up, going offline, typing dates, the Events list refreshing by itself, the keyboard focus after each button, and names of 300 letters or written from right to left.
 - Not yet: a real Stripe, Shopify or GitHub account, and a real phone. Phone layouts were checked in a phone-sized window.

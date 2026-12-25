@@ -25,7 +25,7 @@ Then, by hand:
 - [ ] Read the spec, above all sections 5, 6 and 8. **Approve it or change it.** You will defend it on a call.
 - [ ] Save the claude.ai planning chat into `ai/sessions/claude-ai/`. It holds the project's first prompt.
 - [ ] First commit, and push to a new GitHub repo.
-- [ ] Optional: have GitHub run the tests on every push. Claude can't write to `.github` from a remote chat, so read [ci/test.yml](ci/test.yml) and copy it to `.github/workflows/test.yml` yourself.
+- [ ] Optional: have GitHub run the tests on every push. Done: [test.yml](../.github/workflows/test.yml).
 - [ ] Supabase: two projects, live and test, in the same region. Put the three addresses in `.env.local`. Turn off the Data API in both.
 - [ ] Railway: sign in with GitHub, or its trial restricts outgoing network. If it offers a region, pick the one nearest Supabase.
 - [ ] Vercel: sign in with GitHub. Functions run in Washington unless you change the region; set it near Supabase.
