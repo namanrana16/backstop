@@ -200,6 +200,8 @@ describe('keeping its own promises', () => {
       const state = { broken: false };
       const query = (...args: unknown[]) => (state.broken ? Promise.reject(error()) : (pool.query as (...args: unknown[]) => unknown)(...args));
       const worker = new Worker(Object.assign(Object.create(pool), { query }) as pg.Pool, NO_SITE);
+      // Stopped after the test like any other: a round leaves its messages query running, which the next test's clean-up would meet.
+      workers.push({ worker, running: Promise.resolve() });
       const tick = async () => { await worker.tick().catch((problem) => worker.note(problem)); };
       return { state, tick };
     };
@@ -234,7 +236,8 @@ describe('keeping its own promises', () => {
       start(Object.assign(Object.create(pool), { query }) as pg.Pool);
       await eventually('it runs', 3_000, async () => (await count(pool, 'worker_status')) === 1);
       state.broken = true;
-      await eventually('a round failed', 3_000, () => failed.mock.calls.length > 0);
+      // Its messages can fail first, and say so. That isn't the round.
+      await eventually('a round failed', 3_000, () => failed.mock.calls.some(([what]) => what === 'A round of the worker failed:'));
       await later(600);
       state.broken = false;
       await eventually('the gap is noted', 6_000, async () => (await gaps()).length === 1);
