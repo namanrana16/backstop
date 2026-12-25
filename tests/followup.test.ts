@@ -262,7 +262,7 @@ test('the copied text has late customers too, with the time their event was acce
   const lines = (timeZone?: string) => asText([{ ...person, name: 'Kavya Shah', state: 'needs_you' }, late], timeZone).split('\n');
   expect(lines('Asia/Kolkata')).toEqual([
     'Kavya Shah\ta@example.com\t#1, #2\tturned down, 422',
-    'Mira Rao\ta@example.com\t#1, #2\taccepted late, 24 Dec 2026, 02:34',
+    'Mira Rao\ta@example.com\t#1, #2\taccepted late, 24 Dec 2026, 02:34 GMT+5:30',
   ]);
   // With no time zone, or one we don't know, say which one it is.
   expect(lines()[1]).toContain('23 Dec 2026, 21:04 UTC');

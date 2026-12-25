@@ -119,15 +119,15 @@ function sortOrders(all: Person['others'], state: Person['state']): Pick<Person,
   return { orders: orders.filter((one) => one.state === state).map((one) => one.order), others: orders.filter((one) => one.state !== state) };
 }
 
-/** Always with the date, because the text is read somewhere else and later. */
+/** Always with the date and the time zone, because the text is read somewhere else and later. */
 function when(iso: string, timeZone?: string): string {
-  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' };
   try {
     if (timeZone) return new Date(iso).toLocaleString('en-GB', { ...options, timeZone });
   } catch {
     // Not a time zone we know.
   }
-  return `${new Date(iso).toLocaleString('en-GB', { ...options, timeZone: 'UTC' })} UTC`;
+  return new Date(iso).toLocaleString('en-GB', { ...options, timeZone: 'UTC' });
 }
 
 function stateWords(person: Person, timeZone?: string): string {

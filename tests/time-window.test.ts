@@ -56,7 +56,7 @@ describe('times in the address and in the boxes', () => {
   test('a time without a zone is refused, never taken for UTC', () => {
     expect(readInstant('2026-12-24T09:00:00.000Z')).toBe('2026-12-24T09:00:00.000Z');
     expect(readInstant('2026-12-24T14:30+05:30')).toBe('2026-12-24T09:00:00.000Z');
-    for (const wrong of ['2026-12-24T09:00', '2026-12-24', 'yesterday', '2026-13-40T09:00Z', '2026-02-31T09:00Z', '']) expect(readInstant(wrong)).toBeUndefined();
+    for (const wrong of ['2026-12-24T09:00', '2026-12-24', 'yesterday', '2026-13-40T09:00Z', '2026-02-31T09:00Z', '0000-01-01T00:00Z', '1999-12-31T23:59Z', '3000-01-01T00:00Z', '9999-12-31T23:59:59-23:00', '']) expect(readInstant(wrong)).toBeUndefined();
     expect(toInput('yesterday')).toBe('');
   });
 });
