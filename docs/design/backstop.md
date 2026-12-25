@@ -344,9 +344,9 @@ The first page has one button, "Open a practice store". It creates a workspace a
 
 | Control | Effect |
 |---|---|
-| **Simulate an outage** | Orders app answers 503 for 20 real seconds while 8 events arrive. Everything is accepted within about 10 s of its return |
+| **Simulate an outage** | Orders app answers 503 for 20 real seconds while 8 events arrive. Everything is accepted within about 10 s of its return. Single samples can be sent meanwhile |
 | Send one | Payment succeeded, checkout completed, order updated, push. One push is about 40 KB |
-| Send 100 in 10 seconds | Then "100 sent, 100 saved, 0 missing", counted in the database |
+| Send 100 in 10 seconds | Then "100 sent, 100 saved, 0 missing", counted in the database. It goes on when the panel is closed, and the panel still says it when it is opened again. A question that was open, and a secret on show, are gone by then |
 | Orders app / Analytics app | Working · Failing (503) · Slow (8 s, then accepts) · Turning events down (422) · Refusing (401) |
 | Start over | Asks first, then empties the workspace |
 

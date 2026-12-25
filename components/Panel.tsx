@@ -15,13 +15,13 @@ import { useStore } from './Shell';
 type Tab = 'practice' | 'connect';
 
 /** Beside the page on a laptop, over its lower half on a phone, so the sentence stays in view. */
-export function Panel({ onClose }: { onClose: () => void }) {
+export function Panel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { now } = useStore();
   const practice = now?.practice ?? true;
   const [tab, setTab] = useState<Tab>('practice');
   const shown = practice ? tab : 'connect';
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => { if (open) heading.current?.focus(); }, [open]);
 
   return (
     <aside className={styles.panel} aria-labelledby="panel-heading">
@@ -36,7 +36,11 @@ export function Panel({ onClose }: { onClose: () => void }) {
         )}
         <Button onClick={onClose}>Close</Button>
       </div>
-      <div className={styles.body}>{shown === 'practice' ? <Practice /> : <Connect />}</div>
+      <div className={styles.body}>
+        {/* Hidden and not gone, because it may be sending. Connect goes, and a secret on show with it. */}
+        {practice && <div className={styles.practice} hidden={shown !== 'practice'}><Practice open={open} /></div>}
+        {shown === 'connect' && open && <Connect />}
+      </div>
     </aside>
   );
 }
@@ -56,7 +60,7 @@ interface Burst {
   refused: Record<string, number>;
 }
 
-function Practice() {
+function Practice({ open }: { open: boolean }) {
   const { api, now, refresh, modes } = useStore();
   const [report, setReport] = useState('');
   // How many events there were when the burst began, so its progress is counted and not guessed.
@@ -89,7 +93,10 @@ function Practice() {
     setReport('Emptied. The addresses are the same.');
   });
   const { asked, ask, leave, opener } = useQuestion<true>();
-  const busy = modes.saving || outage.busy || burst.busy || one.busy || reset.busy;
+  // Closing the panel is a no.
+  if (asked && !open) leave();
+  const sending = modes.saving || burst.busy || one.busy || reset.busy;
+  const busy = sending || outage.busy;
   const { error } = { outage, send: one, burst, reset }[latest];
 
   return (
@@ -107,7 +114,7 @@ function Practice() {
         <h3>Send events</h3>
         <div className={styles.row}>
           {SAMPLES.map(({ kind, label }) => (
-            <Button key={kind} busy={busy} onClick={() => one.run(kind)}>
+            <Button key={kind} busy={sending} onClick={() => one.run(kind)}>
               {label}
             </Button>
           ))}

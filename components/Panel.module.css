@@ -52,6 +52,11 @@
   padding: 1rem 1rem 2rem;
 }
 
+.practice:not([hidden]) {
+  display: grid;
+  gap: inherit;
+}
+
 .body section {
   display: grid;
   justify-items: start;

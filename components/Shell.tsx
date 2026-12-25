@@ -62,6 +62,8 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   const { data: now, error, offline, refresh } = useLive<NowView>(`${api}/now`);
   const modes = usePracticeModes(api, refresh);
   const [panel, setPanel] = useState(false);
+  const [opened, setOpened] = useState(false);
+  if (panel && !opened) setOpened(true);
   const opener = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const path = usePathname();
@@ -118,7 +120,8 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
             {error && !now ? <p role="alert">{error.message}</p> : children}
           </main>
         </div>
-        {panel && <Panel onClose={close} />}
+        {/* Closed, it is only hidden: what it is sending goes on, and it has to say how that ended. */}
+        {opened && <div hidden={!panel}><Panel open={panel} onClose={close} /></div>}
       </div>
     </Store.Provider>
   );
