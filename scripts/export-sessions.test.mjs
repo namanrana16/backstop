@@ -232,3 +232,131 @@ test('end to end: Codex sessions only, without leaking other projects', () => {
   assert.match(none.stderr, /No Claude Code or Codex sessions[\s\S]*3 from other projects/);
   assert.doesNotMatch(none.stderr, /rollout-|shopify/);
 });
+
+const hex40 = '0a1b2c3d4e'.repeat(4);
+const word = 'abc123' + 'def456';
+const phrase = 'correct horse ' + '42';
+const basic = Buffer.from('admin:' + word).toString('base64');
+
+// [name, input, the part that must be gone]
+const SHAPES = [
+  ['workspace link', `https://app.test/w/${hex40}/events`, hex40],
+  ['receiving address', `POST /in/${hex40}?x=1`, hex40],
+  ['workspace api path', `GET /api/w/${hex40}/lanes`, hex40],
+  ['escaped slashes', `https:\\/\\/app.test\\/w\\/${hex40}`, hex40],
+  ['operator argument', `npm run operator -- show ${hex40}`, hex40],
+  ['--secret', `run --secret ${word}`, word],
+  ['--secret=', `run --secret=${word}`, word],
+  ['--token quoted', `run --token "${phrase}"`, 'horse'],
+  ['--password single quoted', `run --password='${word}'`, word],
+  ['--password word', `run --password ${'swordfish' + 'sesame'}`, 'sesame'],
+  ['salt env', `VISITOR_SALT=${word}`, word],
+  ['salt json', `{"VISITOR_SALT":"${word}"}`, word],
+  ['salt in source', `const x = {"visitorSalt": "${word}"};`, word],
+  ['supabase secret', `key ${'sb_' + 'secret_' + body}`, body],
+  ['supabase token', `key ${'sbp' + '_' + hex40}`, hex40],
+  ['google', `key ${'AI' + 'za' + body.slice(0, 35)}`, body.slice(0, 35)],
+  ['npm', `key ${'npm' + '_' + body.slice(0, 36)}`, body.slice(0, 36)],
+  ['resend', `key ${'re' + '_AbC12345_' + body.slice(0, 24)}`, body.slice(0, 24)],
+  ['discord webhook', `https://discord.com/api/${'webhooks'}/123456789/${body}`, body],
+  ['discordapp webhook, escaped', `https:\\/\\/discordapp.com\\/api\\/${'webhooks'}\\/123456789\\/${body}`, body],
+  ['basic header', `Authorization: Basic ${basic}`, basic],
+  ['basic in curl', `curl -H "Authorization: Basic ${basic}" https://x.test`, basic],
+  ['basic alone', `-H 'x: Basic ${basic}'`, basic],
+  ['lowercase colon', `password: ${'hunter2' + 'hunter2'}`, 'hunter2'],
+  ['lowercase equals', `db_password=${word}`, word],
+  ['lowercase spaced', `aws_secret_access_key = ${word}/K7MDENG`, word],
+  ['mixed case', `Api-Key: ${word}`, word],
+  ['quoted env with spaces', `DB_PASSWORD="${phrase}"`, 'horse'],
+  ['escaped quoted env', `{"c":"DB_PASSWORD=\\"${phrase}\\""}`, 'horse'],
+  ['json with spaces', `{"password":"with ${'spaces'}"}`, 'spaces'],
+  ['json with spaces in source', `const a = {"password":"with ${'spaces'}"};`, 'spaces'],
+  ['name then value', `{"name":"STRIPE_WEBHOOK_SECRET","value":"${word}"}`, word],
+  ['value then name', `{"value":"${word}","name":"STRIPE_WEBHOOK_SECRET"}`, word],
+  ['name value, pretty printed', `{\n  "name": "API_TOKEN",\n  "value": "${word}"\n}`, word],
+  ['name value, escaped', `x {\\"name\\":\\"API_TOKEN\\",\\"value\\":\\"${word}\\"} y`, word],
+  ['value name, escaped', `x {\\"value\\":\\"${word}\\",\\"name\\":\\"API_TOKEN\\"} y`, word],
+  ['password like a property', `password: ${'P4ss' + '.word'}`, 'P4ss'],
+  ['password with a dot', `db_password=${'abc.' + 'def123'}`, 'def123'],
+  ['token in three parts', `token: ${'abc123.def456' + '.ghi789'}`, 'ghi789'],
+  ['password like a typed array', `password=${'Int32' + 'Rocks99'}`, 'Rocks99'],
+  ['secret of digits', `client_secret=${'48151' + '62342'}`, '62342'],
+  ['cookie header', `Cookie: session=${word}; theme=dark`, word],
+  ['cookie in curl', `curl -H "Cookie: session=${word}" https://x.test`, word],
+  ['cookie after a short one', `Cookie: theme=dark; session=${word}`, word],
+  ['cookie after tracking', `Cookie: _ga=GA1.2.3; lang=.en; session=${word}`, word],
+  ['cookie in an escaped command', `{"c":"curl -H \\"Cookie: a=1; sid=${word}\\" https://x.test"}`, word],
+  ['quoted cookie value', `cookie: session="${word}"`, word],
+  ['curl -b', `curl -b "a=1; session=${word}" https://x.test`, word],
+  ['--cookie', `curl --cookie session=${word} https://x.test`, word],
+  ['--client-secret', `run --client-secret ${word}`, word],
+  ['--access-token', `run --access-token=${word}`, word],
+  ['--api_key', `run --api_key ${word}`, word],
+  ['salt without a separator', `HASHSALT=${word}`, word],
+  ['--api-key', `run --api-key ${word}`, word],
+  ['upper case workspace link', `/w/${hex40.toUpperCase()}`, hex40.toUpperCase()],
+  ['name value, with a field between', `x {"name":"API_TOKEN","type":"plain","value":"${word}"} y`, word],
+  ['value name, with a list between', `x {"value":"${word}","target":["a","b"],"id":7,"name":"API_TOKEN"} y`, word],
+  ['encoded email', `?email=jane${'%40'}gmail.com&x=1`, 'jane'],
+];
+
+for (const [name, input, secret] of SHAPES) {
+  test(`redacts ${name}`, () => {
+    const out = redactText(input);
+    assert.ok(!out.includes(secret), out);
+    assert.match(out, /\[REDACTED:/);
+    assert.equal(out.split('\n').length, input.split('\n').length);
+    if (input.startsWith('{"')) assert.doesNotThrow(() => JSON.parse(out), out);
+    assert.equal(redactText(out), out);
+  });
+}
+
+test('keeps the path word and replaces only the token', () => {
+  assert.equal(redactString(`/api/w/${hex40}/x`), '/api/w/[REDACTED:workspace-token]/x');
+});
+
+test('leaves look-alikes byte-for-byte alone', () => {
+  const lines = [
+    `commit ${hex40}`,
+    `git show ${hex40} /commit/${hex40} /window/${hex40}`,
+    '5f0c1a2b-1111-2222-3333-0123456789ab',
+    `"integrity": "sha512-${body}${body}=="`,
+    '.a:hover { color: #0a1b2c; } --token-space: 4px;',
+    'stripe listen --secret whsec_... --token <token> --password $PASSWORD',
+    'the --token flag and the --password option are read first',
+    'const token = next(); let secret = readSecret();',
+    'password: string; token: row.token, secret: env.signingSecret2,',
+    'token: parts[1], password: z.string().min(8), secret: Uint8Array',
+    'the password: it must be long',
+    'password: "must be at least 8 characters"'.replace(' 8 ', ' eight '),
+    'const basalt = "Basalt 42 tiles"; token: config.db1.token2, maxToken: 128000',
+    'Cookie: a=b; the cookie: it is set by the browser',
+    'git branch -b feature=1 --cookie-jar jar.txt, Cookie: session=<your session>',
+    'Basic authentication; a Basic understanding of HTTP',
+    'npm_config_registry re_export_all_modules sbp_ AIza',
+    '{"name":"STRIPE_WEBHOOK_SECRET","value":"<your-secret>"}',
+    '{"name":"page","value":"abc123def456"}',
+    'jane%40example.com',
+    'https://discord.com/api/webhooks/...',
+  ];
+  const text = lines.join('\n') + '\n';
+  assert.equal(redactText(text), text);
+});
+
+test('stays fast on 1 MB of near-matches', () => {
+  const units = [
+    '-----BEGIN PRIVATE KEY-----', 'http://:', 'https://a:b/', 'https://hooks.slack.com/', 'TOKEN', 'TOKEN=',
+    'token="', 'token: \\"', 'a-', '\\', ' ', 'Bearer ', 'Basic ', 'Authorization: ', '/w/0a1b', '\\/in\\/',
+    'operator -- ', '--secret ', '--token="', 're_', 're_A1_', 'npm_', 'AIza', 'Cookie: a', 'Cookie: a=b', '"name":"API_TOKEN","a":1,', 'sbp_', 'eyJ', 'sk-',
+    'https://discord.com/api/webhooks/1', 'a%40', '%40a.', 'a@', 'a@a.', '{"name":"', '"name":"API_TOKEN",',
+    '"value":"x",', '/home/', 'C:\\\\',
+  ];
+  for (const unit of units) {
+    for (const input of [unit.repeat(Math.ceil(1e6 / unit.length)), unit + ' '.repeat(1e6), unit + 'a'.repeat(1e6)]) {
+      const start = performance.now();
+      redactString(input);
+      const took = performance.now() - start;
+      assert.ok(took < 1000, `${JSON.stringify(unit)}: ${Math.round(took)} ms`);
+    }
+  }
+});
