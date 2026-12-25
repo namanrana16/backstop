@@ -270,8 +270,9 @@ export function tryNow(pool: pg.Pool, workspaceId: string, appId: string): Promi
       await setNextProbe(db, appId, 0);
       return 1;
     }
+    // A retry she brings forward is one she caused. A practice store counts those.
     const { rowCount } = await db.query(
-      `update deliveries set next_try_at = now() where app_id = $1 and state = 'waiting' and next_try_at > now()`, [appId]);
+      `update deliveries set next_try_at = now(), next_kind = case next_kind when 'retry' then 'resend' else next_kind end where app_id = $1 and state = 'waiting' and next_try_at > now()`, [appId]);
     return rowCount ?? 0;
   });
 }

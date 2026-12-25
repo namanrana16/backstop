@@ -755,6 +755,29 @@ describe('sending again', () => {
     expect(await claimOne(pool, store.orders)).toMatchObject({ kind: 'probe' });
   });
 
+  // Practice stores limit tries made by hand. Retries that are brought forward would be a way around it.
+  test('"try now" on an app that is not held counts as sending by hand, but not for a first try', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const [first] = await claim(pool, store.orders);
+    expect(first!.kind).toBe('first');
+    await answer(pool, [first!], 503);
+    expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(1);
+    const again = await claimOne(pool, store.orders);
+    expect(again.kind).toBe('resend');
+    await answer(pool, [again], 503);
+    await elapse(pool, 60);
+    expect((await claimOne(pool, store.orders)).kind).toBe('retry');
+  });
+
+  test('a try says when it began by the database clock', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const { startedAt, attemptId } = await claimOne(pool, store.orders);
+    const { rows } = await pool.query('select started_at from attempts where id = $1', [attemptId]);
+    expect(startedAt).toEqual(rows[0].started_at);
+  });
+
   test('"try now" cannot bypass a 429', async () => {
     const store = await createStore(pool);
     await sendEvents(pool, store, 2);
