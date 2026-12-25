@@ -8,6 +8,9 @@ import { MAX_STARTS_PER_SECOND, PRACTICE_CROWDED_BYTES } from '../lib/engine/pol
 import { send } from '../lib/engine/send';
 
 const TICK_MS = 1_000;
+/** After so long with nothing to deliver, alerts and messages are looked at less often. Deliveries never are. */
+const QUIET_AFTER_MS = 60_000;
+const QUIET_LOOK_MS = 5_000;
 const LONGEST_PAUSE_MS = 30_000;
 /** After a shorter time out of reach most senders have tried again already. Twice the longest pause, so no pause looks like one. */
 const GAP_WORTH_NOTING_SECONDS = 60;
@@ -26,6 +29,8 @@ export class Worker {
   private readonly messages = new Set<Promise<void>>();
   private choosing: Promise<void> | null = null;
   private lastHour = 0;
+  private lastTurn = performance.now();
+  private lastLook = -Infinity;
   private readonly memory = new PracticeMemory();
 
   /** When the database last answered, by a clock that only runs forward. Until it does, from our start. */
@@ -67,9 +72,19 @@ export class Worker {
   async tick(): Promise<void> {
     await this.heartbeat();
     for (const appId of await appsWithWork(this.pool)) this.startTurn(appId);
-    await sweepAlerts(this.pool);
-    this.sendMessages();
+    if (this.timeToLook()) {
+      await sweepAlerts(this.pool);
+      this.sendMessages();
+      this.lastLook = performance.now();
+    }
     await this.housekeeping();
+  }
+
+  /** Most of what a round asks the database is about alerts, and a free plan counts every answer. */
+  private timeToLook(): boolean {
+    const now = performance.now();
+    if (this.turns.size) this.lastTurn = now;
+    return now - this.lastTurn < QUIET_AFTER_MS || now - this.lastLook >= QUIET_LOOK_MS;
   }
 
   /** Nobody waits for a message, not even the next one: an address may take 10 seconds to say nothing. */

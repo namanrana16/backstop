@@ -224,7 +224,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 - If an outage lasted over 30 minutes she gets this as well as "Nothing is overdue any more". That one says it is over. This one says whom it touched.
 - A hold that ended over 3 hours ago isn't news. It stays on Now, and so does everything in the message. So if it can't be sent, it is tried for an hour like any other, and the page doesn't mention that it failed.
 
-**A message address that hangs holds up nobody else.** Each message is sent by itself, with its own 10 s, and the next ones are chosen every second meanwhile.
+**A message address that hangs holds up nobody else.** Each message is sent by itself, with its own 10 s, and the next ones are chosen meanwhile, in every round that looks for messages (section 13).
 
 ### 5.5 Sending again
 
@@ -513,8 +513,10 @@ One process, one loop, once a second:
 1. Update the heartbeat.
 2. Ask in one query which apps have work: not held, with a due delivery (waiting and due, or sending with an expired lease); or held, with `next_probe_at` passed. Skip apps inside `resume_after`.
 3. Start a turn for each, without waiting for the others. An app whose last turn is still running is skipped.
-4. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes and from each other.
+4. Open and close overdue and signature alerts. Send unsent messages, apart from the lanes and from each other. After a minute with nothing to deliver, only every 5 seconds.
 5. Once an hour, delete practice workspaces not visited for 7 days. Loading Now sets `last_seen_at`.
+
+**A quiet worker asks less.** Step 4 is ten of the twelve queries in a round. Asked every second, day and night, they made up most of the 3 GB a month that an idle worker takes out of the database, of the 5 GB that the free plan allows. Steps 1 and 2 stay at once a second, so a delivery is never later because of this. A message can be up to 5 seconds later, and only if nothing was delivered in the minute before.
 
 If the database goes away, reconnect with growing waits up to 30 s and carry on. The process must not exit.
 

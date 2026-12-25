@@ -306,6 +306,65 @@ describe('keeping its own promises', () => {
     expect(hanging.requests()).toBe(1);
   });
 
+  describe('after a quiet minute', () => {
+    const later = (seconds: number) => vi.spyOn(performance, 'now').mockReturnValue(performance.now() + seconds * 1000);
+    afterEach(() => void vi.restoreAllMocks());
+    /** Rounds by hand. Each says whether it looked at the alerts. */
+    const rounds = () => {
+      const asked: string[] = [];
+      const query = (...args: unknown[]) => {
+        asked.push(String(args[0]));
+        return (pool.query as (...args: unknown[]) => unknown)(...args);
+      };
+      const worker = new Worker(Object.assign(Object.create(pool), { query }) as pg.Pool, NO_SITE);
+      workers.push({ worker, running: Promise.resolve() });
+      return async () => {
+        asked.length = 0;
+        await worker.tick();
+        // Not the messages' own queries: nobody waits for those, so they can land in the next round.
+        return asked.some((sql) => sql.trim().startsWith('insert into alerts'));
+      };
+    };
+
+    test('it looks for messages every 5 seconds, and every second again once something is delivered', async () => {
+      const store = await createStore(pool);
+      await serve(store.orders, answers(200));
+      await serve(store.analytics, answers(200));
+      const round = rounds();
+      expect(await round()).toBe(true);
+      later(59);
+      expect(await round()).toBe(true);
+      later(2);
+      expect(await round()).toBe(false);
+      later(2);
+      expect(await round()).toBe(false);
+      later(1);
+      expect(await round()).toBe(true);
+      later(1);
+      expect(await round()).toBe(false);
+
+      // Found in the very next round, and that round looks for messages too.
+      await sendEvent(pool, store);
+      expect(await round()).toBe(true);
+      await eventually('both have it', 3_000, async () => (await inState(store.orders, 'accepted')) + (await inState(store.analytics, 'accepted')) === 2);
+      // The last look was a moment ago, so this one is because of the delivery.
+      later(2);
+      expect(await round()).toBe(true);
+    });
+
+    test('a delivery that takes longer than the minute is not quiet', async () => {
+      const store = await createStore(pool);
+      await serve(store.orders, hangs);
+      await sendEvent(pool, store);
+      const round = rounds();
+      await round();
+      later(61);
+      expect(await round()).toBe(true);
+      later(1);
+      expect(await round()).toBe(true);
+    });
+  });
+
   test('says that it is alive on every tick, also while an app and a message address hang', async () => {
     const store = await createStore(pool);
     const stuck = await listen(hangs);
