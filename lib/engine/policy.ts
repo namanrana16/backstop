@@ -98,13 +98,16 @@ export const PRACTICE_BYTES = 5 * MB;
 export const ALL_PRACTICE_BYTES = 300 * MB;
 /** Above this, a store nobody has visited for a day makes room for others. Otherwise it stays for a week. */
 export const PRACTICE_CROWDED_BYTES = 240 * MB;
-/** Their stores together also hold at most ten times PRACTICE_BYTES (migration 007), so 50 of those 300 MB. */
-export const STORES_PER_VISITOR_A_DAY = 10;
+/**
+ * An office shares one address. All their stores together hold at most ten times PRACTICE_BYTES (migration 007), however
+ * many there are, so 50 of those 300 MB.
+ */
+export const STORES_PER_VISITOR_A_DAY = 30;
 /** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */
 export const STORES_PER_WINDOW = 100;
 export const STORES_WINDOW_MINUTES = 10;
-/** Tries that the buttons in a store may cause. They take space that the limits above don't count. */
-export const PRACTICE_REPEATS = 5_000;
+/** Tries that the buttons in a store may cause. They take space that the limits above don't count, so times 30 stores it must stay small. */
+export const PRACTICE_REPEATS = 1_500;
 /** How long Now goes on saying that an event was turned away for lack of room. */
 export const TURNED_AWAY_SHOWN_MINUTES = 60;
 /** The button that sends 100 at once. */

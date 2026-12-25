@@ -32,22 +32,22 @@ const opened = async (address: string) => storeOf(pool, (await (await press(addr
 const times = <T>(n: number, make: () => T) => Array.from({ length: n }, make);
 
 describe('opening practice stores', () => {
-  test('a visitor gets 10 a day, however fast they press, and another visitor still gets theirs', async () => {
-    expect(await statuses(times(15, () => press(RIYA)))).toEqual([...times(10, () => 200), ...times(5, () => 429)]);
+  test('a visitor gets 30 a day, however fast they press, and another visitor still gets theirs', async () => {
+    expect(await statuses(times(35, () => press(RIYA)))).toEqual([...times(30, () => 200), ...times(5, () => 429)]);
     expect(await count(pool, 'workspaces')).toBe(STORES_PER_VISITOR_A_DAY);
     expect((await press(STRANGER)).status).toBe(200);
     const refused = await press(RIYA);
-    expect((await refused.json()).error).toMatch(/10 practice stores.*last 24 hours/);
+    expect((await refused.json()).error).toMatch(/30 practice stores.*last 24 hours/);
     await pool.query(`update workspaces set created_at = now() - interval '25 hours'`);
     expect((await press(RIYA)).status).toBe(200);
   });
 
-  test('without an address, as on your own computer, nobody shares a limit of 10', async () => {
-    expect(await statuses(times(12, () => press()))).toEqual(times(12, () => 200));
+  test('without an address, as on your own computer, nobody shares a limit of 30', async () => {
+    expect(await statuses(times(32, () => press()))).toEqual(times(32, () => 200));
   });
 
   test('an IPv6 visitor can\'t get more by changing the end of the address', async () => {
-    expect(await statuses(times(10, () => press('2001:db8::1')))).toEqual(times(10, () => 200));
+    expect(await statuses(times(30, () => press('2001:db8::1')))).toEqual(times(30, () => 200));
     expect((await press('2001:db8::2')).status).toBe(429);
     expect((await press('2001:db8:0:1::2')).status).toBe(200);
   });
@@ -89,7 +89,7 @@ describe('opening practice stores', () => {
       expect((await press(RIYA)).status).toBe(429);
       await pool.query(`update workspaces set created_at = created_at - interval '24 hours'`);
     }
-    // Twelve of 4 MB fit in 50 MB. The other 48 stores stay empty.
+    // Twelve of 4 MB fit in 50 MB. The other stores stay empty.
     expect(answers.filter((status) => status === 200)).toHaveLength(12);
     const { rows } = await pool.query('select practice_bytes::int from worker_status');
     expect(rows[0].practice_bytes).toBeLessThan(10 * PRACTICE_BYTES);

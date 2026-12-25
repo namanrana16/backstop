@@ -480,8 +480,8 @@ Keep only useful headers: content type, user agent, and the sender's own. Never 
 |---|---|
 | 5,000 events or 5 MB a store, then 429 with a plain reason | 100 sample events come to about 0.4 MB. One event of 4 MB still fits |
 | 300 MB in all stores together, then 429 | Leaves room in a 500 MB database to finish what was accepted. Not the size of the database, which doesn't shrink when events are deleted |
-| 5,000 tries caused by the buttons in a store, then those answer 429. Checked before each press, so the last press may go over | Every try is kept, and none of the limits above counts it. By pressing them all day one visitor could have filled the database, which real stores share. Our own retries of a single event don't count. The tries that check a held app do, because they look the same as "Try now" there. On an app that isn't on hold, "Try now" marks the tries it brings forward as made by hand, or it would be a way around this limit. The checks of a held app come to about 60 before a practice app works again after 45 minutes |
-| 10 stores a visitor in 24 hours, and 50 MB in all of theirs together | Stores last a week, so ten a day alone would let one visitor collect 60 and fill the 300 MB. With both it takes six |
+| 1,500 tries caused by the buttons in a store, then those answer 429. Checked before each press, so the last press may go over | Every try is kept, and none of the limits above counts it. By pressing them all day one visitor could have filled the database, which real stores share. Our own retries of a single event don't count. The tries that check a held app do, because they look the same as "Try now" there. On an app that isn't on hold, "Try now" marks the tries it brings forward as made by hand, or it would be a way around this limit. The checks of a held app come to about 60 before a practice app works again after 45 minutes |
+| 30 stores a visitor in 24 hours, and 50 MB in all of theirs together | A visitor is one connection, and an office shares one: ten were soon used up by a few people trying it. It is the 50 MB that keep one visitor from filling the 300 MB. With them it takes six |
 | A store goes 7 days after the last visit, or 24 hours after it while all stores together hold over 240 MB | Checked once an hour. Without the second part, six visitors could keep everyone's samples out for a week. 24 hours, so a store opened in the evening is still there the next morning |
 | 100 stores in 10 minutes, from everyone | A flood from many addresses can keep others out for 10 minutes after it stops, not an hour |
 | 64 MB of events on their way at once, in the worker | Section 13 |
@@ -685,7 +685,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 16. The receiving route itself answers 200, 401, 404, 413 and 503, and its 200 comes only after the commit.
 17. Messages about an operator's workspace go to its own address, never to the practice inbox. With no address set, nothing is sent.
 18. Event types named like built-in properties, and JSON nested 20,000 deep, show like any other. A page that throws shows a way back.
-19. A visitor's 11th store in a day is refused, however fast they press, and another visitor's first isn't. Headers count towards a store's limit. One visitor filling every store they can open, for a week, leaves room for a stranger's.
+19. A visitor's 31st store in a day is refused, however fast they press, and another visitor's first isn't. Headers count towards a store's limit. One visitor filling every store they can open, for a week, leaves room for a stranger's.
 20. The worker never holds more than 64 MB of practice events. Large ones waiting for room don't hold up small ones in other lanes or an operator's workspace, and a held app isn't released because there was no room to probe it.
 21. An open alert sends again when its count has doubled and an hour has passed, not sooner, and not for ordinary traffic. 401, 401, 503 keeps the alert open and says what the app answers now.
 22. A message first tried an hour after its alert opened still gets its hour of tries. The end of "overdue" mentions what was turned down.
@@ -711,7 +711,7 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 42. A removed app gets nothing more and is in no list of apps, nothing it never took is called arrived or accepted, also when an event arrives at the same moment. What waited is handled, its alerts end without a message, other apps notice nothing, and its history stays. Nothing happens without `--yes`, or while something is being sent to it.
 43. `backfill` sends the oldest event first.
 44. Now never says "All quiet" within an hour of turning an event away for lack of room, and says which limit it was. "Start over" clears it.
-45. After 5,000 tries that the buttons caused, a practice store refuses more, whichever button asks, also when it was "Try now" on an app that isn't on hold. Our own retries of a single event don't count.
+45. After 1,500 tries that the buttons caused, a practice store refuses more, whichever button asks, also when it was "Try now" on an app that isn't on hold. Our own retries of a single event don't count.
 46. The message about an ended hold doesn't say "is back" while the app gives newer events no answer, and counts what she sent again meanwhile.
 47. The Events page asks again every 2 seconds, also while the clock beside it redraws the page. Checked in a browser, not in the tests: section 16 has none that open one.
 48. An event turned down after she dealt with the earlier ones is told after the same 15 seconds as any other, also when she handled them and their all-clear is still waiting its hour. One turned down while the earlier alert is open is not.

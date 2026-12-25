@@ -148,7 +148,7 @@ describe('sending again and again', () => {
   test.each(BUTTONS)('ends at a limit, and says what to do: %s', async (_, button) => {
     const refused = await button(await wornOut());
     expect(refused.status).toBe(429);
-    expect((await refused.json()).error).toMatch(/sent events again 5,000 times.*Start over/);
+    expect((await refused.json()).error).toMatch(/sent events again 1,500 times.*Start over/);
   });
 
   test.each(BUTTONS)('works below it, and in a real workspace always: %s', async (_, button) => {

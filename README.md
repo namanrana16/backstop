@@ -93,12 +93,12 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 | Limit | What you see |
 |---|---|
 | 5,000 events or 5 MB a store | "This practice store is full." Press "Start over" |
-| 10 stores in 24 hours from one internet connection (one IPv4 address, or one IPv6 /64) | A message to go back to one of yours. People in the same office share the 10 |
+| 30 stores in 24 hours from one internet connection (one IPv4 address, or one IPv6 /64) | A message to go back to one of yours. People in the same office share the 30 |
 | 100 stores in 10 minutes, from everyone | A message to try again in a few minutes |
 | 50 MB in all the stores opened from one connection | New events there are refused until you press "Start over" in one of them |
 | 300 MB in all practice stores together | New practice events are refused until space is freed. Six visitors who set out to could fill it. So once an hour, while it is over 240 MB, stores that nobody has visited for a day are removed |
 | 7 days since the last visit | The store is removed |
-| 5,000 repeated tries a store, from "Send again" and "Try now" | Those buttons say so, until you press "Start over" |
+| 1,500 repeated tries a store, from "Send again" and "Try now" | Those buttons say so, until you press "Start over" |
 | "100 in 10 seconds" once every 30 seconds for each store | How many seconds to wait |
 | 64 MB of practice events being sent at once | Large practice events may wait a few seconds for their turn when several visitors send them together. Nothing is lost, and ordinary ones aren't held up |
 
