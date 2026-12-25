@@ -116,6 +116,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 
 **What an app's developer should know**
 
+- **Decide by `backstop-source` who an event is from, before reading the type in the body.** The address for Custom events needs no signature. Whoever has it can send a body that looks like a Stripe payment, and it reaches the app under our signature, which only proves that it came through Backstop. We set `backstop-source` from the address the event came to, so there it says `custom`.
 - Delivery is at least once and in no fixed order. An app can receive the same event twice and should remember `webhook-id`.
 - An app that takes longer than 10 seconds but does its work anyway will get events again. While it is on hold, one event goes out about once a minute, each waiting one in turn. Answer first, then do the slow part.
 - **The sender's signature isn't passed on. Requests are signed by us**, so a handler written for Stripe, Shopify or GitHub has to check ours instead. `Content-Type`, `X-Shopify-Topic`, `X-Shopify-Shop-Domain`, `X-Shopify-API-Version` and `X-GitHub-Event` do come through, and `backstop-type` says what happened for every sender. **Our signature covers the id, the time and the body, and none of those headers.** Where the body says what happened, as Stripe's does, read it there. Shopify and GitHub leave it out of the body, so there a header is all there is. Connect lists every header, and [signature.ts](lib/practice/signature.ts) is a signature check to copy.

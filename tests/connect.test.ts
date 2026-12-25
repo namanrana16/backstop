@@ -23,10 +23,12 @@ test('Connect names every header we send, so nobody has to read our code', () =>
   const sent = { ...from('stripe'), ...from('shopify'), ...from('github'), ...from('custom') };
   for (const name of Object.keys(sent)) expect(html.toLowerCase()).toContain(`>${name}<`);
   expect(html).toContain('Stripe-Signature');
+  // Anyone with the Custom address can send a body that looks like a payment, and we sign it.
+  expect(html).toMatch(/check our signature, then <code>backstop-source<\/code>, and only then\s+the type in the body.*takes anything/s);
   // The signature is on three things. Saying so for each of the others keeps anyone from trusting them.
   const covered = ['webhook-id', 'webhook-timestamp', 'webhook-signature'];
   const unsigned = Object.keys(sent).filter((name) => !covered.includes(name));
-  const [, list] = html.split('The signature doesn&#x27;t cover');
+  const [, list] = html.split('the signature doesn&#x27;t cover');
   for (const name of unsigned.filter((name) => name.startsWith('backstop-'))) expect(list).toContain(name);
   expect(list).toContain('sender’s own'.replace('’', '&#x27;'));
 });

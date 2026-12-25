@@ -291,8 +291,13 @@ export function SentHeaders() {
           </div>
         ))}
       </dl>
+      <p>
+        <strong>How to tell a real Stripe payment from a fake one:</strong> check our signature, then <code>backstop-source</code>, and only then
+        the type in the body. The address under “Send from your own computer” takes anything, so whoever has it can send a body that looks
+        like a payment, and we sign that too. It then says <code>custom</code>. It says <code>stripe</code> only if we checked Stripe&apos;s own signature.
+      </p>
       <p className="small">
-        The signature doesn&apos;t cover <code>backstop-type</code>, <code>backstop-source</code>, <code>backstop-attempt</code>,{' '}
+        Your app&apos;s address has to be https, so nobody between us can change a header. But the signature doesn&apos;t cover <code>backstop-type</code>, <code>backstop-source</code>, <code>backstop-attempt</code>,{' '}
         <code>Content-Type</code> or the sender&apos;s own. If the body says what happened, as Stripe&apos;s <code>type</code> does, read it there.
         Shopify and GitHub leave it out of the body, so for those use <code>backstop-type</code> or the sender&apos;s own header, and only after
         checking the signature, its time and the id.
