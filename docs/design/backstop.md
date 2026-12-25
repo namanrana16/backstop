@@ -138,7 +138,7 @@ Senders choose what is in an event, so no content may break a page. The payload 
 | The browser is offline | "You're offline. This is how things stood at 08:41. It updates by itself when you're back." At once: a browser that is offline stops asking, so no refresh ever fails. The line stays at the top while the page scrolls, and links do nothing until then: "Pages open again then too." They would lead to the browser's own error page |
 | Any button | Disabled with its own progress text ("Sending 100: 40 of 100"). If the button is gone afterwards, the keyboard focus goes to what it changed: the sentence, or the app on the event page |
 | A question ("Not yet", "Leave it") | The safe answer has the focus, and `Esc` gives it. The question stays while the page refreshes |
-| No results | "No event matches 'priya'. Search covers customer, order and event id." |
+| No results | "No event matches 'priya'. Search covers customer, order and event id." <br>With a state, an app or a time chosen as well: "No event matches 'priya' with these filters. It may be here without them." The button is then "Search all events", and keeps the search. She came with a customer's name, and must not conclude that nothing arrived |
 | One page breaks | "This page couldn't be shown." The header, the other pages and the practice panel keep working. "Load it again" reloads the page, and there are links to the others |
 | Unknown workspace link | "This workspace doesn't exist or was cleared. Start a new one." |
 

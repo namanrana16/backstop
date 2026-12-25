@@ -56,7 +56,6 @@ function Events() {
   const params = useSearchParams();
   const read = (name: string) => params.get(name) ?? '';
   const filter = { q: read('q'), app: read('app'), state: read('state'), from: read('from'), to: read('to') };
-  const filtered = Object.values(filter).some(Boolean);
   const backwards = Boolean(filter.from && filter.to) && Date.parse(filter.from) > Date.parse(filter.to);
 
   // From the address and not from `filter`, which is a moment behind: two quick changes would lose the first.
@@ -164,7 +163,7 @@ function Events() {
       {stuck && !error && <p role="alert">This list can&apos;t be fetched while you&apos;re offline.</p>}
       {error && <p role="alert">{error.message}</p>}
       {isLoading && !stuck && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
-      {data && events.length === 0 && <Nothing search={filter.q} timed={Boolean(filter.from || filter.to)} filtered={filtered} clear={() => change({ q: '', app: '', state: '', from: '', to: '' })} />}
+      {data && events.length === 0 && <Nothing search={filter.q} timed={Boolean(filter.from || filter.to)} chosen={Boolean(filter.app || filter.state)} clear={(all) => change({ ...(all && { q: '' }), app: '', state: '', from: '', to: '' })} />}
       {events.length > 0 && (
         <div className={styles.table}>
           <div className={`${styles.row} ${styles.names}`} aria-hidden="true">
@@ -315,9 +314,10 @@ function SendThese({ app, turnedDown, match, refresh }: SendTheseProps) {
   );
 }
 
-function Nothing({ search, timed, filtered, clear }: { search: string; timed: boolean; filtered: boolean; clear: () => void }) {
+function Nothing({ search, timed, chosen, clear }: { search: string; timed: boolean; chosen: boolean; clear: (searchToo: boolean) => void }) {
   const { openPanel } = useStore();
-  if (!filtered) {
+  const narrowed = timed || chosen;
+  if (!search && !narrowed) {
     return (
       <div className={styles.nothing}>
         <p>Nothing has arrived yet.</p>
@@ -330,11 +330,12 @@ function Nothing({ search, timed, filtered, clear }: { search: string; timed: bo
   return (
     <div className={styles.nothing}>
       <p>
-        {search ? `No event matches “${search}”${timed ? ' in that time' : ''}. Search covers customer, order and event id.`
+        {search && narrowed ? `No event matches “${search}” with these filters. It may be here without them.`
+          : search ? `No event matches “${search}”. Search covers customer, order and event id.`
           : timed ? 'Nothing that arrived in that time matches.' : 'No event is in this state.'}
       </p>
-      <button className="button" onClick={clear}>
-        Show all events
+      <button className="button" onClick={() => clear(!(search && narrowed))}>
+        {search && narrowed ? 'Search all events' : 'Show all events'}
       </button>
     </div>
   );
