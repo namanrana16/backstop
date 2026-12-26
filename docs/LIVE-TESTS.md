@@ -22,7 +22,7 @@ One outage and one burst of 100 serve most of these.
 - The alert has the right number, and she gets one message, not a hundred. One press sends them all again. One event is opened to see that the other app didn't get it twice.
 - A 401 is told after the second one, about 20 seconds, and "Try now" delivers what waited.
 - A wrong signature is refused, a repeat is one event, a compressed body is refused. Now lists what was refused. A Custom key can't be used again for a different body.
-- Alerts don't carry the store's link.
+- Alerts don't carry the store's link. The one they have leads a device that opened the store straight there, and tells anyone else nothing.
 
 ## By hand, once
 
@@ -32,7 +32,8 @@ Run `full --keep`, open the link it prints, and close the tab afterwards.
 2. **Two devices**: press "Simulate an outage" on one and watch the other. It follows without a reload.
 3. **Offline**: turn on flight mode. The page stays and says it is out of date. Turn it off and it catches up.
 4. **Keyboard**: Tab to an event, open it, send it again, and load older events. The focus is never lost.
-5. Press "Start over".
+5. **The way back**: close the tab and open the front page. It offers the store. Then press "Open this store" beside an alert in Practice.
+6. Press "Start over".
 
 ## What it costs
 

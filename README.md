@@ -81,13 +81,17 @@ npm run operator -- workspace "Riya's store"
 npm run operator -- app <workspace> "Orders app" https://... --customers-notice
 npm run operator -- source <workspace> stripe "Stripe" --secret whsec_...
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
+npm run operator -- list                                          # the workspaces and their ids, never their links
 npm run operator -- list <workspace>                              # the ids the next four need
 npm run operator -- app-url <workspace> <app> https://...         # the app moved; what waits goes there
 npm run operator -- source-secret <workspace> <source> --secret whsec_...
 npm run operator -- backfill <workspace> <app>                    # events that arrived before any app, oldest first
 npm run operator -- remove-app <workspace> <app>                  # gone for good: says what would happen, --yes does it
+npm run operator -- link <workspace>                              # somebody lost the link: shows it, changes nothing
 npm run operator -- new-link <workspace>                          # the link got out: the old one stops working at once
 ```
+
+`<workspace>` is its id or the last part of its link.
 
 ## Limits on practice stores
 
@@ -127,7 +131,7 @@ The live site runs on free hosting and anyone can use it, so practice stores hav
 **Security**
 
 - **Anyone with a workspace's link can see its events and send them again.** It never shows a signing secret, except in a practice store, where they are made up. The secret your app checks our signature with is printed once, when the operator adds the app. If you lose it, remove the app and add it again. There are no accounts, because the brief leaves them out.
-- **Alerts don't carry the link, so keep it where you can find it.** They say "Backstop" and the workspace's name. If a link gets out, `new-link` replaces it. It can't take back what was read before: the events and the receiving addresses. The address for Custom events needs no signature, and none of these can be changed yet.
+- **Alerts don't carry the link.** Theirs ends in `/open/` and holds no key: a device that has opened the workspace before goes straight there, and any other asks for the link once. Slack and other apps on a phone may use a browser of their own, which asks once too. The device remembers in a cookie that no script can read, for 180 days, and "Forget what was opened here" on the front page removes it: use that on a computer you share. If the link is lost, `list` and `link` find it. If it gets out, `new-link` replaces it, and every device has to be given the new one. It can't take back what was read before: the events and the receiving addresses. The address for Custom events needs no signature, and none of these can be changed yet.
 - Shopify and GitHub sign only the body. Someone who captured a genuine request could send it again under another id, and it would count as a new event. Stripe signs the time as well, so there it stops working after 5 minutes.
 
 **Running it**

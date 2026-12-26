@@ -149,6 +149,14 @@ async function story(token) {
   // It goes out 15 seconds after the first one was turned down, so on a slow day it may count fewer than all.
   check('she got one message, not one for each event', told(view).length === 1, told(view).length);
   check('alerts do not contain the private workspace link', view.inbox.every(({ text }) => !text.includes(token)));
+  const [safe] = told(view)[0]?.text.match(/\/open\/\S+$/) ?? ['/open/missing'];
+  const stranger = await call(safe);
+  check('the link in the alert tells a stranger nothing', stranger.status === 200 && !stranger.text.includes(token), [stranger.status, safe]);
+  const remembered = await call(at('/remember'), { method: 'POST', json: {} });
+  const back = await call(safe, { headers: { cookie: remembered.headers.get('set-cookie')?.split(';')[0] ?? '' } });
+  check('and leads a device that opened the store straight to it', back.status === 307 && back.headers.get('location') === `/w/${token}`, back.status);
+  const script = await call(safe, { headers: { cookie: remembered.headers.get('set-cookie')?.split(';')[0] ?? '', 'sec-fetch-dest': 'empty' } });
+  check('but not a script that fetches it', script.status === 200 && !script.text.includes(token), script.status);
 
   console.log('\nOrders app is fixed, and one press gets them back');
   await setOrders('working');
