@@ -100,6 +100,12 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
     if (offline && (event.target as Element).closest('a')) event.preventDefault();
   };
 
+  // Once for each time the page is opened. It costs the way back and nothing else if it fails, so nothing is said.
+  const loaded = Boolean(now);
+  useEffect(() => {
+    if (loaded) request(`${api}/remember`, { method: 'POST', body: {} }).catch(() => {});
+  }, [loaded, api]);
+
   if (error?.status === 404) return <Missing />;
 
   return (

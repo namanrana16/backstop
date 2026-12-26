@@ -21,6 +21,7 @@ import * as practiceBurst from '@/app/api/w/[ws]/practice/burst/route';
 import * as practiceOutage from '@/app/api/w/[ws]/practice/outage/route';
 import * as practiceReset from '@/app/api/w/[ws]/practice/reset/route';
 import * as practiceSend from '@/app/api/w/[ws]/practice/send/route';
+import * as remember from '@/app/api/w/[ws]/remember/route';
 import * as setup from '@/app/api/w/[ws]/setup/route';
 import { PayloadPreview } from '@/app/w/[ws]/events/[id]/PayloadPreview';
 import { POST as postToInbox } from '@/app/practice/inbox/[ws]/route';
@@ -73,7 +74,7 @@ type Handler = (request: Request, context: { params: Promise<Record<string, stri
 interface Line {
   route: Partial<Record<Method, Handler>>;
   /** What a stranger hears who has the owner's ids but another link. 'same': what they heard before this store existed. */
-  stranger: 404 | 'same' | object;
+  stranger: 404 | 409 | 'same' | object;
   id?: (of: Busy) => string;
   query?: (of: Busy) => string;
   body?: (of: Busy) => object;
@@ -99,6 +100,8 @@ const LINES: Record<string, Line> = {
   'POST apps/[id]/dismiss-all': { route: dismissAll, stranger: { dismissed: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
   'POST apps/[id]/try-now': { route: tryNow, stranger: { sent: 0 }, id: ofApp },
   'PATCH practice/apps/[id]': { route: practiceApp, stranger: 404, id: ofApp, body: () => ({ mode: 'failing' }) },
+  // Changes nothing but a cookie, so its cookie is looked at below.
+  'POST remember': { route: remember, stranger: 409, body: ({ workspaceId }) => ({ id: workspaceId }) },
   // These work on whatever store the link opens. So a stranger's works, on the stranger's own.
   'POST practice/send': { route: practiceSend, stranger: {}, body: () => ({ kind: 'payment' }) },
   'POST practice/burst': { route: practiceBurst, stranger: {} },
@@ -168,7 +171,7 @@ describe("another store's link", () => {
     const sent = catchSamples();
 
     const { status, text } = await call(name, mine.token, theirs);
-    expect(status).toBe(stranger === 404 ? 404 : 200);
+    expect(status).toBe(typeof stranger === 'number' ? stranger : 200);
     if (stranger === 'same') expect(withoutTime(text)).toEqual(before);
     else if (Array.isArray(stranger)) expect(JSON.parse(text)).toEqual(stranger);
     else if (typeof stranger === 'object') expect(JSON.parse(text)).toMatchObject(stranger);
@@ -181,6 +184,7 @@ describe("another store's link", () => {
     expect(own.status).toBe(200);
     expect(own.headers.get('cache-control')).toBe('no-store');
     if (name.startsWith('GET')) expect(givesAway(own.text, theirs)).not.toEqual([]);
+    else if (name === 'POST remember') expect(givesAway(own.headers.get('set-cookie')!, theirs)).toEqual([theirs.token]);
     else expect(sent.length > samples || (await rowsOf(theirs)) !== rows).toBe(true);
     for (const url of sent.slice(samples)) expect(givesAway(url, theirs)).not.toEqual([]);
   });
