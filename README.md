@@ -45,7 +45,7 @@ npm test                   # wipes the test database
 |---|---|---|
 | `DATABASE_URL` | Site | Postgres. On Supabase, the transaction pooler, port 6543 |
 | `DATABASE_URL_DIRECT` | Worker, migrations, operator command | The same database. On Supabase, the session pooler, port 5432 |
-| `DATABASE_CA_CERT` | Site, worker, migrations, operator command | The certificate that your database's own is signed with, if Node doesn't know it. Supabase needs it: download it under Database settings, SSL configuration. It is public. Without it nothing can connect |
+| `DATABASE_CA_CERT` | Site, worker, migrations, operator command | Not needed for Supabase. For another provider whose certificate Node doesn't know: the public certificate it is signed with |
 | `TEST_DATABASE_URL` | Tests | A different database, which tests empty |
 | `PUBLIC_URL` | Site, worker, operator command | The site's public address, without a slash at the end |
 | `VISITOR_SALT` | Site | Any long random text. Lets us limit practice stores per visitor and keep only a hash of their address. If it is missing the limit still works, but less strictly |
@@ -55,8 +55,8 @@ npm test                   # wipes the test database
 Keep the three in the same part of the world: every delivery makes several trips to the database.
 
 1. **Supabase:** create the project. Turn off the Data API, which we don't use. Row security is on for every table as a second lock.
-2. **Vercel:** import the repo. Set `DATABASE_URL`, `DATABASE_CA_CERT`, `PUBLIC_URL` and `VISITOR_SALT`, and set the function region near the database.
-3. **Railway** (its trial is a one-time $5 that expires after 30 days; after that, move the project to the Free or Hobby plan or deliveries stop): a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT`, `DATABASE_CA_CERT` and `PUBLIC_URL`.
+2. **Vercel:** import the repo. Set `DATABASE_URL`, `PUBLIC_URL` and `VISITOR_SALT`, and set the function region near the database.
+3. **Railway** (its trial is a one-time $5 that expires after 30 days; after that, move the project to the Free or Hobby plan or deliveries stop): a new service from the same repo. It builds the `Dockerfile`. Set the pre-deploy command to `node scripts/migrate.mjs`, which creates and updates the tables, the draining time to 15 seconds so that a deploy lets running requests finish, and `DATABASE_URL_DIRECT` and `PUBLIC_URL`.
 
 The site says "Deliveries are paused on our side" until the worker is running.
 

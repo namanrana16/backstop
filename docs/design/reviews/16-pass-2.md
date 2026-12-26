@@ -18,6 +18,7 @@
 |---|---|
 | One forged or compressed request kept a red headline for 24 hours, over "Orders app is back" too, and nothing could clear it | The list stays. The headline only leads with a compressed request until that sender gets one through |
 | Migration 013 could deadlock with an event being saved. The event won and the deploy failed | It locks `sources` first. Three runs with about 430 events a second beside it: none refused, the slowest took 38 ms |
+| Without a new setting in three places, checking the certificate would have cut the live site off from Supabase | Supabase's two public roots are in the code, for its own addresses only |
 | Alerts had lost their link and said nothing of where to look | They begin with "Backstop" and the workspace's name |
 | "100 in 10 seconds" no longer counted what was saved | It does again |
 | "See alerts in Practice" opened the panel far from the alerts, or did nothing when it was open | It goes to them |

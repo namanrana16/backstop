@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import { inspect } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { connectionOptions } from '@/lib/connection.mjs';
@@ -18,6 +19,17 @@ test('a configured database CA supports escaped line breaks without disabling ch
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+test("Supabase's own authority is trusted for Supabase's addresses and no others, and its certificates are whole", () => {
+  const ca = (url: string) => (connectionOptions(url).ssl as { ca?: string; rejectUnauthorized: boolean });
+  for (const url of [DIRECT, SESSION_POOLER, TRANSACTION_POOLER]) {
+    expect(ca(url).rejectUnauthorized).toBe(true);
+    const roots = ca(url).ca!.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g)!.map((pem) => new X509Certificate(pem));
+    expect(roots.map(({ ca, fingerprint256 }) => [ca, fingerprint256.slice(0, 11)])).toEqual([[true, '80:70:25:AD'], [true, '5F:9B:77:95']]);
+    for (const root of roots) expect(root.verify(root.publicKey)).toBe(true);
+  }
+  for (const host of ['db.example.com', 'pooler.supabase.com.example.com', 'notsupabase.com']) expect(ca(`postgres://me:made-up@${host}/shop`).ca).toBeUndefined();
 });
 
 // Every address here is made up. The project names are not real ones.
