@@ -1,7 +1,24 @@
 import { inspect } from 'node:util';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { connectionOptions } from '@/lib/connection.mjs';
 import { testDatabaseUrl } from './test-database';
+
+test('remote TLS verifies the server even if the URL tries to supply its own SSL options', () => {
+  const options = connectionOptions('postgres://db.example.com/test?sslmode=disable&ssl=false');
+  expect(options.ssl).toMatchObject({ rejectUnauthorized: true });
+  expect(options.connectionString).not.toContain('ssl');
+  expect(connectionOptions('postgres://localhost/test?host=db.example.com').ssl).toMatchObject({ rejectUnauthorized: true });
+});
+
+test('a configured database CA supports escaped line breaks without disabling checks', () => {
+  vi.stubEnv('DATABASE_CA_CERT', 'first\\nsecond');
+  try {
+    expect(connectionOptions('postgres://db.example.com/test').ssl).toEqual({ ca: 'first\nsecond', rejectUnauthorized: true });
+    expect(connectionOptions('postgres://localhost/test').ssl).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 // Every address here is made up. The project names are not real ones.
 const DIRECT = 'postgresql://postgres:made-up@db.liveliveliveliveliv.supabase.co:5432/postgres';
