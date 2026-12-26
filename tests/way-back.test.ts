@@ -220,6 +220,45 @@ test.each([
   [`https://backstop.test/open/00000000-0000-4000-8000-000000000000`, null], [`the commit ${T}`, null],
 ])('in %j the link is %s', (pasted, expected) => expect(linkIn(pasted)).toBe(expected));
 
+describe('whoever runs Backstop', () => {
+  test('finds a workspace whose link is lost, and shows the link without breaking it', async () => {
+    const [store, other] = [await real(), await real('Second shop')];
+    await createStore(pool);
+    const listed = await operate('list');
+    expect(listed).toContain("Riya's store");
+    expect(listed).toContain('Second shop');
+    expect(listed).toContain(store.id);
+    expect(listed).not.toContain('Practice store');
+    for (const { token } of [store, other]) expect(listed).not.toContain(token);
+
+    const hers = device();
+    await open(hers, store.token);
+    expect(await operate('link', store.id)).toContain(`/w/${store.token}`);
+    expect(await follow(hers, store.id)).toHaveProperty('to');
+  });
+
+  test('can use the id in every command, and can replace a link nobody has any more', async () => {
+    const store = await real();
+    expect(await operate('app', store.id, 'Orders', 'https://orders.example.com')).toContain('Orders');
+    expect(await operate('list', store.id.toUpperCase())).toContain('Orders');
+    const next = (await operate('new-link', store.id)).match(/\/w\/([0-9a-f]{40})/)![1]!;
+    expect(next).not.toBe(store.token);
+    expect(await operate('link', store.id)).toContain(next);
+    // Practice stores stay out of reach, whichever way they are named.
+    const practice = await createStore(pool);
+    for (const name of [practice.token, practice.workspaceId]) await expect(operate('link', name)).rejects.toThrow(/Practice stores/);
+    await expect(operate('link')).rejects.toThrow(/operator/);
+  });
+
+  test('sees when each was last open, and is told if there is none', async () => {
+    expect(await operate('list')).toMatch(/No workspaces yet/);
+    await real();
+    await elapse(pool, 3 * 86_400);
+    const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+    expect(await operate('list')).toContain(day);
+  });
+});
+
 describe('the pages themselves', () => {
   const visit = (id: string) => OpenPage({ params: Promise.resolve({ id }) });
 
