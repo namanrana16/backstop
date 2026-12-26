@@ -17,7 +17,7 @@ let status = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  received.push(JSON.parse(body).text.replace(/ http\S+$/, ''));
+  received.push(JSON.parse(body).text.replace(/^Backstop, [^:]+: /, ''));
   response.writeHead(status).end();
 });
 let site = '';

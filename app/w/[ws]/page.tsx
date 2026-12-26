@@ -32,7 +32,7 @@ export default function NowPage() {
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
       {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
-      {!!now.refused?.length && (
+      {now.refused.length > 0 && (
         <section>
           <h2>Requests we couldn’t save</h2>
           {now.refused.map(({ source, kind, signatureAt, compressedAt }, index) => (
@@ -194,11 +194,11 @@ const MESSAGE: Record<AlertView['message'], string> = {
 };
 
 function MessageState({ alert }: { alert: AlertView }) {
-  const { now, openPanel } = useStore();
+  const { now, showAlerts } = useStore();
   return (
     <p className={`${styles.message} quiet small`}>
       Since {clock(alert.openedAt)}. {MESSAGE[alert.message]}{' '}
-      {now?.practice && alert.message === 'sent' && <Button onClick={openPanel}>See alerts in Practice</Button>}
+      {now?.practice && alert.message === 'sent' && <Button onClick={showAlerts}>See alerts in Practice</Button>}
     </p>
   );
 }

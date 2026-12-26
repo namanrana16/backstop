@@ -183,12 +183,13 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
     };
   }
 
-  const refused = view.refused?.[0];
-  if (refused && !apps.some(app => app.open || app.heldSince)) {
+  // Not every refusal: one forged request would alarm her for a day, with nothing she could do about it.
+  const compressed = view.refused.find((sender) => sender.stillCompressed);
+  if (compressed) {
     return {
       tone: 'needs_you',
-      text: 'Some requests were refused in the last 24 hours.',
-      detail: 'Check the sender’s delivery history. Requests that were refused were never saved.',
+      text: `${compressed.source} sent a compressed request at ${clock(compressed.compressedAt!)}, so we refused it.`,
+      detail: "We keep the exact bytes, and your apps couldn't read those. Have it sent again without compression.",
     };
   }
 

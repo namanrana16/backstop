@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { CUSTOMER_KEY, waitedThrough } from '../followup';
 import { holdSummary, type EndedHold } from '../sentence';
 import { HOLD_IS_NEWS_SECONDS, HOLD_SETTLES_SECONDS, HOLD_WORTH_TELLING_SECONDS, MESSAGE_TRIED_FOR_SECONDS, REPEAT_AFTER_SECONDS } from './policy';
-import { addressOf, post, type Recipient } from './post';
+import { addressOf, post, signed, type Recipient } from './post';
 
 // Section 5.4 of the spec: a hold of 5 minutes or more is told once, when it is over.
 // Holds are alerts of kind "held". `close_sent_at` says that one was told.
@@ -29,7 +29,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
               max(closed_at) as closed_at, (array_agg(id order by closed_at desc))[1] as latest, array_agg(id) as ids
        from untold group by app_id
      ), due as (
-       select ended.*, a.name as about, w.token, w.practice, w.alert_url, waited.*, (
+       select ended.*, a.name as about, w.token, w.name as workspace, w.practice, w.alert_url, waited.*, (
          select count(*)::int from deliveries d where d.app_id = a.id and d.state in ('waiting', 'sending') and d.accepted_at is null
            and d.created_at > ended.closed_at and d.last_failed_at > coalesce(a.last_accepted_at, ended.closed_at)) as failing
        from ended
@@ -59,7 +59,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
 }
 
 export async function sendSummary(pool: pg.Pool, publicUrl: string, summary: Summary): Promise<void> {
-  const problem = await post(addressOf(summary, publicUrl), holdSummary(summary));
+  const problem = await post(addressOf(summary, publicUrl), signed(summary, holdSummary(summary)));
   if (problem) {
     await pool.query(`update alerts set send_error = $2, first_failed_at = coalesce(first_failed_at, now()) where id = $1`, [summary.latest, problem]);
     return;

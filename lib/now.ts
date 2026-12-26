@@ -39,7 +39,8 @@ async function nowSnapshot(db: Db, workspace: Workspace): Promise<NowView> {
             count(*) filter (where not exists (select 1 from deliveries d where d.event_id = events.id))::int as unsent,
             (select coalesce(json_agg(json_build_object('source', s.name, 'kind', s.kind,
                'signatureAt', case when bad_signature_at > now() - interval '24 hours' then bad_signature_at end,
-               'compressedAt', case when compressed_at > now() - interval '24 hours' then compressed_at end)), '[]')
+               'compressedAt', case when compressed_at > now() - interval '24 hours' then compressed_at end,
+               'stillCompressed', coalesce(compressed_at > now() - interval '24 hours' and (last_good_at is null or last_good_at < compressed_at), false))), '[]')
              from sources s where s.workspace_id = $1 and greatest(bad_signature_at, compressed_at) > now() - interval '24 hours') as refused,
             exists (select 1 from sources where workspace_id = $1 and kind = 'github') as github,
             exists (select 1 from deliveries d join apps a on a.id = d.app_id where a.workspace_id = $1 and d.state = 'dismissed') as dismissed,
@@ -150,7 +151,8 @@ async function readAlerts(pool: Db, workspace: Workspace): Promise<AlertView[]> 
        and (al.kind <> 'turned_down' or rejected.total > 0) order by al.opened_at`,
     [workspace.id],
   );
-  return rows.map((row) => ({
+  // A good request sets a sender's count back at once, and the worker closes the alert a moment later.
+  return rows.filter(({ sender, count }) => !sender || count > 0).map((row) => ({
     id: row.id,
     kind: row.kind,
     appId: row.app_id,

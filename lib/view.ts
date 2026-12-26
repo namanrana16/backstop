@@ -82,7 +82,7 @@ export interface NowView {
   events: number;
   eventsToday: number;
   /** An active setup issue can clear before the next sweep. The request still failed. */
-  refused?: { source: string; kind: SourceKind; signatureAt: string | null; compressedAt: string | null }[];
+  refused: { source: string; kind: SourceKind; signatureAt: string | null; compressedAt: string | null; stillCompressed: boolean }[];
   /** Of those, the ones that some app never accepted: she handled them herself, or that app was removed. */
   dismissedToday: number;
   /** Whether there is any such event, however old. Then it can't be said that everything arrived. */

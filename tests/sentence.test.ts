@@ -14,7 +14,7 @@ const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, sender: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, turnedAway: null, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, turnedAway: null, refused: [], inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -36,6 +36,15 @@ group('the sentence', () => {
     expect(turnedAway('everyone').detail).not.toContain('Start over');
     // What an app turned down is about events we have, and can be acted on. It goes first.
     expect(say({ turnedAway: { at: ago(120), why: 'store' }, apps: [app({ needsYou: 1 })] }).text).toContain('turned down');
+  });
+
+  test('one refused request is no alarm once that sender got one through', () => {
+    const refused = { source: 'Stripe', kind: 'stripe', signatureAt: ago(120), compressedAt: null, stillCompressed: false } as const;
+    expect(say({ refused: [refused] }).tone).toBe('calm');
+    expect(say({ refused: [{ ...refused, compressedAt: ago(120) }] }).tone).toBe('calm');
+    const still = say({ refused: [refused, { ...refused, source: 'Shopify', signatureAt: null, compressedAt: ago(120), stillCompressed: true }] });
+    expect(still).toMatchObject({ tone: 'needs_you', text: 'Shopify sent a compressed request at 02:58, so we refused it.' });
+    expect(still.detail).toContain('without compression');
   });
 
   test('advice about a request we turned away can be followed', () => {

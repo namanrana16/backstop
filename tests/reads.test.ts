@@ -248,3 +248,23 @@ test('a time when our database was out of reach is on Now for 3 days, for stores
   await elapse(pool, 3 * 24 * 3600 + 1);
   expect((await now(store)).gaps).toEqual([]);
 });
+
+test('a compressed request leads Now only until that sender gets one through, and stays listed for a day', async () => {
+  const store = await createStore(pool);
+  const send = (headers = {}) => receive(pool, { token: store.sources.custom.token, raw: Buffer.from('{}'), headers: new Headers(headers) });
+  expect((await send({ 'content-encoding': 'gzip' })).status).toBe(415);
+  expect((await now(store)).refused).toMatchObject([{ kind: 'custom', stillCompressed: true, signatureAt: null }]);
+  expect((await send()).status).toBe(200);
+  expect((await now(store)).refused).toMatchObject([{ kind: 'custom', stillCompressed: false }]);
+  await elapse(pool, 24 * 3600 + 1);
+  expect((await now(store)).refused).toEqual([]);
+});
+
+test('an alert about a sender goes with the good request, not when the worker notices', async () => {
+  const store = await createStore(pool);
+  const { rows } = await pool.query(`update sources set bad_signatures = 1, bad_signature_at = now() where kind = 'stripe' returning id`);
+  await pool.query(`insert into alerts (workspace_id, source_id, kind) values ($1, $2, 'signatures')`, [store.workspaceId, rows[0].id]);
+  expect((await now(store)).alerts).toMatchObject([{ kind: 'signatures', count: 1 }]);
+  await pool.query(`update sources set bad_signatures = 0, last_good_at = now()`);
+  expect((await now(store)).alerts).toEqual([]);
+});

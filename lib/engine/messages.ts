@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { alertMessage } from '../sentence';
 import type { AlertKind } from '../types';
 import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES, TURNED_DOWN_SETTLES_SECONDS } from './policy';
-import { addressOf, post, type Recipient } from './post';
+import { addressOf, post, signed, type Recipient } from './post';
 import { sendSummary, takeSummaries } from './summaries';
 
 // Sends the messages about alerts. Kept apart from the lanes, so a broken message address
@@ -119,10 +119,10 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
      update alerts al set next_send_at = now() + interval '1 minute'
      from due, workspaces w
      where al.id = due.id and w.id = al.workspace_id and al.next_send_at <= now()
-     returning al.*, w.token, w.practice, w.alert_url)
+     returning al.*, w.token, w.name as workspace, w.practice, w.alert_url)
      select al.id, al.closed_at is not null as closing, al.kind,
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
-       al.token, al.practice, al.alert_url,
+       al.token, al.workspace, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
        (select kind from sources where id = al.source_id) as sender,
        ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest,
@@ -152,7 +152,7 @@ export async function dueMessages(pool: pg.Pool, publicUrl: string): Promise<(()
 }
 
 async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Promise<void> {
-  const problem = await post(addressOf(message, publicUrl), alertMessage(message));
+  const problem = await post(addressOf(message, publicUrl), signed(message, alertMessage(message)));
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
   if (!problem) {
     await pool.query(

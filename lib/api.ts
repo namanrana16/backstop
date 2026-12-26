@@ -40,10 +40,15 @@ async function answer(handler: Handler, request: Request, params: Params): Promi
   } catch (error) {
     if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
     if ((error as { code?: string }).code === NUL_REFUSED) return Response.json({ error: "We can't read that. It has a character that no text has." }, { status: 400 });
-    // A database error can include the entire offending row, including credentials.
-    console.error('Request failed:', error instanceof Error ? error.name : 'Unknown error');
+    console.error('Request failed:', nameOf(error));
     return Response.json({ error: "Backstop couldn't do that. Try again in a moment." }, { status: 500 });
   }
+}
+
+/** Enough to find the cause. The message of a database error can include the entire offending row, with credentials. */
+export function nameOf(error: unknown): string {
+  const { name = 'Unknown error', code } = (error ?? {}) as { name?: string; code?: string };
+  return code ? `${name} ${code}` : name;
 }
 
 export function requireId(value: unknown, what: string): string {
@@ -55,10 +60,12 @@ export function requireId(value: unknown, what: string): string {
 export function requireSameOrigin(request: Request) {
   if (request.method === 'GET' || request.method === 'HEAD') return;
   const site = request.headers.get('sec-fetch-site');
+  // The browser's own word. Behind a proxy our idea of our address may be wrong, and then every button would answer 403.
+  if (site === 'same-origin') return;
   const origin = request.headers.get('origin');
   const expected = new URL(request.url).origin;
   const publicOrigin = URL.parse(process.env.PUBLIC_URL ?? '')?.origin;
-  if ((site && !['same-origin', 'none'].includes(site)) ||
+  if ((site && site !== 'none') ||
       (origin !== null && origin !== expected && origin !== publicOrigin)) {
     throw new Problem(403, 'Open Backstop directly to do that.');
   }

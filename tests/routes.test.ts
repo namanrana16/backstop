@@ -175,6 +175,8 @@ test('a browser from a different site or sibling origin cannot reset a store', a
   expect((await attempt({ origin: 'null' })).status).toBe(403);
   expect(await count(pool, 'events')).toBe(1);
   expect((await attempt({ origin: 'https://backstop.test' })).status).toBe(200);
+  // Opened by another name of ours, that the server doesn't know: the browser vouches for it.
+  expect((await attempt({ origin: 'http://192.168.0.7:3000', 'sec-fetch-site': 'same-origin' })).status).toBe(200);
 });
 
 test('control requests are bounded even without Content-Length, and searches never silently widen', async () => {

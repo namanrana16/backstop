@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import useSWR from 'swr';
 import { sampleReport } from '@/lib/words';
 import type { SendReport } from '@/lib/practice/practice';
@@ -17,7 +17,7 @@ import { useStore } from './Shell';
 type Tab = 'practice' | 'connect';
 
 /** Beside the page on a laptop, over its lower half on a phone, so the sentence stays in view. */
-export function Panel({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function Panel({ open, onClose, alertsAsked }: { open: boolean; onClose: () => void; alertsAsked: number }) {
   const { now } = useStore();
   const practice = now?.practice ?? true;
   const [tab, setTab] = useState<Tab>('practice');
@@ -25,6 +25,18 @@ export function Panel({ open, onClose }: { open: boolean; onClose: () => void })
   const shown = practice ? tab : 'connect';
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (open) heading.current?.focus(); }, [open]);
+  const alerts = useRef<HTMLHeadingElement>(null);
+  const [alertsShown, setAlertsShown] = useState(0);
+  if (alertsAsked !== alertsShown) {
+    setAlertsShown(alertsAsked);
+    setTab('practice');
+  }
+  useEffect(() => {
+    if (!alertsAsked) return;
+    // After the focus that opening gives to the panel's own heading.
+    const frame = requestAnimationFrame(() => alerts.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [alertsAsked]);
 
   return (
     <aside className={styles.panel} aria-labelledby="panel-heading">
@@ -41,7 +53,7 @@ export function Panel({ open, onClose }: { open: boolean; onClose: () => void })
       </div>
       <div className={styles.body}>
         {/* Hidden and not gone, because it may be sending. Connect goes, and a secret on show with it. */}
-        {practice && <div className={styles.practice} hidden={shown !== 'practice'}><Practice open={open} /></div>}
+        {practice && <div className={styles.practice} hidden={shown !== 'practice'}><Practice open={open} alerts={alerts} /></div>}
         {shown === 'connect' && open && <Connect />}
       </div>
     </aside>
@@ -63,9 +75,11 @@ interface Burst {
   refused: Record<string, number>;
 }
 
-function Practice({ open }: { open: boolean }) {
+function Practice({ open, alerts }: { open: boolean; alerts: Ref<HTMLHeadingElement> }) {
   const { api, now, refresh, modes } = useStore();
   const [report, setReport] = useState('');
+  // How many events there were when the burst began, so its progress is counted and not guessed.
+  const [before, setBefore] = useState(0);
   const [outageReport, setOutageReport] = useState('');
   // Only the latest press has something to say. An old error would hide that the next one worked.
   const [latest, setLatest] = useState<'send' | 'burst' | 'reset'>('send');
@@ -91,6 +105,7 @@ function Practice({ open }: { open: boolean }) {
     setReport(sampleReport(await post<SendReport>('send', { kind })));
   });
   const burst = useAction(async () => {
+    setBefore(now?.events ?? 0);
     const { sent, accepted, saved, refused } = await post<Burst>('burst');
     const others = Object.entries(refused).map(([status, n]) => status === 'no answer' ? `${n} unconfirmed. Check Events before retrying` : `${n} answered ${status}`).join(', ');
     setReport(`${sent} sent, ${accepted} answered 200, ${saved} found in the database, ${accepted - saved} missing.${others ? ` ${others}.` : ''}`);
@@ -129,7 +144,7 @@ function Practice({ open }: { open: boolean }) {
             </Button>
           ))}
           <Button busy={busy} onClick={burst.run}>
-            {burst.busy ? 'Sending 100 events…' : '100 in 10 seconds'}
+            {burst.busy ? `Sending 100: ${Math.max(0, (now?.events ?? 0) - before)} saved` : '100 in 10 seconds'}
           </Button>
         </div>
         <p className="small" role="status">{error ? '' : report}</p>
@@ -139,7 +154,7 @@ function Practice({ open }: { open: boolean }) {
       {now?.apps.map((app) => <Switch key={app.id} app={app} onChange={() => setReport('')} disabled={reset.busy} />)}
 
       <section>
-        <h3>Alerts sent for this store</h3>
+        <h3 ref={alerts} tabIndex={-1}>Alerts sent for this store</h3>
         {now?.inbox.length ? (
           <ol className={styles.inbox}>
             {now.inbox.map((message) => (

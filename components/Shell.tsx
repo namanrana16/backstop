@@ -18,6 +18,8 @@ interface StoreContext {
   refresh: () => Promise<unknown>;
   modes: ReturnType<typeof usePracticeModes>;
   openPanel: () => void;
+  /** Opens the panel at the messages, wherever it was. */
+  showAlerts: () => void;
 }
 
 const Store = createContext<StoreContext | null>(null);
@@ -64,6 +66,11 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   const [panel, setPanel] = useState(false);
   const [opened, setOpened] = useState(false);
   if (panel && !opened) setOpened(true);
+  const [alertsAsked, setAlertsAsked] = useState(0);
+  const showAlerts = () => {
+    setPanel(true);
+    setAlertsAsked((times) => times + 1);
+  };
   const opener = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const path = usePathname();
@@ -96,7 +103,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
   if (error?.status === 404) return <Missing />;
 
   return (
-    <Store.Provider value={{ token, api, now, refresh, modes, openPanel: () => setPanel(true) }}>
+    <Store.Provider value={{ token, api, now, refresh, modes, openPanel: () => setPanel(true), showAlerts }}>
       <div className={panel ? `${styles.frame} ${styles.withPanel}` : styles.frame} onClickCapture={stay}>
         <div className={styles.main}>
           <header className={styles.header}>
@@ -121,7 +128,7 @@ export function Shell({ token, children }: { token: string; children: ReactNode 
           </main>
         </div>
         {/* Closed, it is only hidden: what it is sending goes on, and it has to say how that ended. */}
-        {opened && <div hidden={!panel}><Panel open={panel} onClose={close} /></div>}
+        {opened && <div hidden={!panel}><Panel open={panel} onClose={close} alertsAsked={alertsAsked} /></div>}
       </div>
     </Store.Provider>
   );

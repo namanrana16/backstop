@@ -20,8 +20,9 @@ One outage and one burst of 100 serve most of these.
 - Every try is on the event's page, with its status and how long it took. The body is kept as it came.
 - 100 events in 10 seconds: all accepted, all in the database, also while one app turns them all down.
 - The alert has the right number, and she gets one message, not a hundred. One press sends them all again. One event is opened to see that the other app didn't get it twice.
-- A 401 is told at once, and "Try now" delivers what waited.
-- A wrong signature is refused, a repeat is one event, a compressed body is refused.
+- A 401 is told after the second one, about 20 seconds, and "Try now" delivers what waited.
+- A wrong signature is refused, a repeat is one event, a compressed body is refused. Now lists what was refused. A Custom key can't be used again for a different body.
+- Alerts don't carry the store's link.
 
 ## By hand, once
 

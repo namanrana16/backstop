@@ -11,12 +11,15 @@ import { createStore, elapse, useDatabase, type Store } from './helpers';
 
 const pool = useDatabase();
 let received: string[] = [];
+let whole: string[] = [];
 let addresses: string[] = [];
 let answer = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  received.push(JSON.parse(body).text);
+  // Every message begins the same. One test below checks that.
+  received.push(JSON.parse(body).text.replace(/^Backstop, [^:]+: /, ''));
+  whole.push(JSON.parse(body).text);
   addresses.push(request.url!);
   response.writeHead(answer).end();
 });
@@ -31,6 +34,7 @@ afterAll(() => slack.close());
 let store: Store;
 beforeEach(async () => {
   received = [];
+  whole = [];
   addresses = [];
   answer = 200;
   store = await createStore(pool);
@@ -136,7 +140,10 @@ test('one message when an alert opens and one when it closes, without a workspac
   await run();
   await run();
   expect(received).toEqual([expect.stringMatching(/^Orders app is answering 401 Unauthorized\./)]);
-  expect(received[0]).not.toContain('/w/');
+  // Without the link she needs to know which page to open.
+  expect(whole[0]).toMatch(/^Backstop, [^:]+: Orders app is answering 401/);
+  expect(whole[0]).toContain((await pool.query('select name from workspaces')).rows[0].name);
+  expect(whole[0]).not.toContain(store.token);
   await close();
   await run();
   await run();
