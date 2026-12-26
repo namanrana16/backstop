@@ -14,9 +14,11 @@ type RequestOptions = { method?: string; body?: unknown };
 
 async function fetchResponse(path: string, options?: RequestOptions): Promise<Response> {
   const response = await fetch(path, {
+    signal: AbortSignal.timeout((options?.method ?? 'GET') === 'GET' ? 15_000 : 65_000),
     method: options?.method ?? 'GET',
     ...(options?.body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(options.body) }),
   }).catch(() => {
+    if (options?.method && options.method !== 'GET') throw new RequestError(0, 'No answer. Refresh to check what happened before trying again.');
     throw new RequestError(0, "Can't reach Backstop. Check your connection and try again.");
   });
   if (!response.ok) {
@@ -39,7 +41,8 @@ export async function requestText(path: string): Promise<string> {
 export async function request<T>(path: string, options?: RequestOptions): Promise<T> {
   const response = await fetchResponse(path, options);
   const body = await response.json().catch(() => null);
-  if (body === null && (options?.method ?? 'GET') === 'GET') {
+  if (body === null) {
+    if (options?.method && options.method !== 'GET') throw new RequestError(0, 'Answer incomplete. Refresh to check what happened before trying again.');
     throw new RequestError(0, "Couldn't read Backstop's answer. Try again in a moment.");
   }
   return body as T;

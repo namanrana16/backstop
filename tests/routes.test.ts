@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { POST as reset } from '@/app/api/w/[ws]/practice/reset/route';
 import { POST as receive } from '@/app/in/[token]/route';
+import { readJson, readMatch } from '@/lib/api';
 import { database } from '@/lib/db';
 import { openAppAlert } from '@/lib/engine/alerts';
 import { count, json, sendEvent, stripeHeaders, untilSleeping, withTrigger } from './engine-helpers';
@@ -161,4 +162,24 @@ describe('POST /api/w/:ws/practice/reset', () => {
     expect(await kept()).toEqual([1, 2, 1]);
     expect((await pool.query('select workspace_id from events')).rows).toEqual([{ workspace_id: other.workspaceId }]);
   });
+});
+
+test('a browser from a different site or sibling origin cannot reset a store', async () => {
+  const store = await createStore(pool);
+  await sendEvent(pool, store);
+  const attempt = (headers: Record<string, string>) => reset(new Request('https://backstop.test/reset', { method: 'POST', headers }), {
+    params: Promise.resolve({ ws: store.token }),
+  });
+  expect((await attempt({ origin: 'https://other.test' })).status).toBe(403);
+  expect((await attempt({ 'sec-fetch-site': 'same-site' })).status).toBe(403);
+  expect((await attempt({ origin: 'null' })).status).toBe(403);
+  expect(await count(pool, 'events')).toBe(1);
+  expect((await attempt({ origin: 'https://backstop.test' })).status).toBe(200);
+});
+
+test('control requests are bounded even without Content-Length, and searches never silently widen', async () => {
+  const body = JSON.stringify({ q: 'x'.repeat(16_384) });
+  await expect(readJson(new Request('https://backstop.test', { method: 'POST', body }))).rejects.toMatchObject({ status: 413 });
+  expect(() => readMatch({ q: 'x'.repeat(201) })).toThrow(/200/);
+  expect(readMatch({ q: 'x'.repeat(200) }).search).toHaveLength(200);
 });

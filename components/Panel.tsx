@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
+import { sampleReport } from '@/lib/words';
+import type { SendReport } from '@/lib/practice/practice';
 import type { SampleKind } from '@/lib/practice/payloads';
 import type { PracticeMode, SourceKind } from '@/lib/types';
 import type { AppView } from '@/lib/view';
@@ -19,6 +21,7 @@ export function Panel({ open, onClose }: { open: boolean; onClose: () => void })
   const { now } = useStore();
   const practice = now?.practice ?? true;
   const [tab, setTab] = useState<Tab>('practice');
+  if (!open && tab !== 'practice') setTab('practice');
   const shown = practice ? tab : 'connect';
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (open) heading.current?.focus(); }, [open]);
@@ -63,10 +66,9 @@ interface Burst {
 function Practice({ open }: { open: boolean }) {
   const { api, now, refresh, modes } = useStore();
   const [report, setReport] = useState('');
-  // How many events there were when the burst began, so its progress is counted and not guessed.
-  const [before, setBefore] = useState(0);
+  const [outageReport, setOutageReport] = useState('');
   // Only the latest press has something to say. An old error would hide that the next one worked.
-  const [latest, setLatest] = useState<'outage' | 'send' | 'burst' | 'reset'>('send');
+  const [latest, setLatest] = useState<'send' | 'burst' | 'reset'>('send');
   const post = async <T,>(path: typeof latest, body?: unknown) => {
     setReport('');
     setLatest(path);
@@ -76,20 +78,26 @@ function Practice({ open }: { open: boolean }) {
   };
   const outage = useAction(async () => {
     const start = setTimeout(refresh, 300);
-    await post('outage').finally(() => clearTimeout(start));
+    setOutageReport('');
+    try {
+      const result = await request<SendReport>(`${api}/practice/outage`, { method: 'POST' });
+      setOutageReport(sampleReport(result));
+      await refresh();
+    } finally {
+      clearTimeout(start);
+    }
   });
   const one = useAction(async (kind: SampleKind) => {
-    const { accepted, refused } = await post<{ accepted: string[]; refused: Record<string, number> }>('send', { kind });
-    setReport(accepted.length ? 'Sent. We saved it.' : `It wasn't saved. ${Object.keys(refused).includes('429') ? 'There is no more room. Try "Start over".' : 'Try again.'}`);
+    setReport(sampleReport(await post<SendReport>('send', { kind })));
   });
   const burst = useAction(async () => {
-    setBefore(now?.events ?? 0);
     const { sent, accepted, saved, refused } = await post<Burst>('burst');
-    const others = Object.entries(refused).map(([status, n]) => `${n} answered ${status}`).join(', ');
+    const others = Object.entries(refused).map(([status, n]) => status === 'no answer' ? `${n} unconfirmed. Check Events before retrying` : `${n} answered ${status}`).join(', ');
     setReport(`${sent} sent, ${accepted} answered 200, ${saved} found in the database, ${accepted - saved} missing.${others ? ` ${others}.` : ''}`);
   });
   const reset = useAction(async () => {
     await post('reset');
+    setOutageReport('');
     setReport('Emptied. The addresses are the same.');
   });
   const { asked, ask, leave, opener } = useQuestion<true>();
@@ -97,7 +105,7 @@ function Practice({ open }: { open: boolean }) {
   if (asked && !open) leave();
   const sending = modes.saving || burst.busy || one.busy || reset.busy;
   const busy = sending || outage.busy;
-  const { error } = { outage, send: one, burst, reset }[latest];
+  const { error } = { send: one, burst, reset }[latest];
 
   return (
     <>
@@ -106,8 +114,10 @@ function Practice({ open }: { open: boolean }) {
           {outage.busy ? 'Orders app is down' : 'Simulate an outage'}
         </Button>
         <p className="small">
-          Orders app goes down for 20 seconds while 8 events arrive. Then it comes back, and you do nothing.
+          Orders app goes down for 20 seconds while we send 8 events. Then it comes back on its own.
         </p>
+        <p className="small" role="status">{outageReport}</p>
+        {outage.error && <p className="small" role="alert">{outage.error}</p>}
       </section>
 
       <section>
@@ -119,7 +129,7 @@ function Practice({ open }: { open: boolean }) {
             </Button>
           ))}
           <Button busy={busy} onClick={burst.run}>
-            {burst.busy ? `Sending 100: ${Math.max(0, (now?.events ?? 0) - before)} saved` : '100 in 10 seconds'}
+            {burst.busy ? 'Sending 100 events…' : '100 in 10 seconds'}
           </Button>
         </div>
         <p className="small" role="status">{error ? '' : report}</p>
@@ -169,6 +179,7 @@ const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'working', label: 'Working', next: '' },
   { mode: 'failing', label: 'Failing (503)', next: `Now send something. We keep trying until you switch it back, or it recovers by itself after ${PRACTICE_MODE_MINUTES} minutes. You’re told if an event has waited 30.` },
   { mode: 'slow', label: 'Slow (8 seconds)', next: 'Now send something. It gets there, and the other app doesn’t wait for it.' },
+  { mode: 'timeout', label: 'Times out (12 seconds)', next: 'Send an event. We stop waiting at 10 seconds and retry. The app may still have taken it.' },
   { mode: 'turning_down', label: 'Turning events down (422)', next: 'Now send something. It will need you, and you can send it again. The first message waits 15 seconds, in case more follow.' },
   { mode: 'refusing', label: 'Refusing (401)', next: 'Now send something. You’ll be told in about 10 seconds.' },
 ];
@@ -203,7 +214,7 @@ function Switch({ app, onChange, disabled }: { app: AppView; onChange: () => voi
 
 interface Setup {
   sources: { kind: SourceKind; name: string; address: string; secret: string | null }[];
-  apps: { name: string; secret: string }[];
+  apps: { name: string; secret: string | null }[];
 }
 
 function Connect() {
@@ -235,7 +246,7 @@ function Connect() {
       <section>
         <h3>Where senders should post</h3>
         <p className="small">
-          Anyone who has this workspace&apos;s link can open this page and read the secrets on it. Share the link as you would a password.
+          Anyone who has this workspace&apos;s link can open this page and see its events and receiving addresses. Share the link as you would a password.
           {now?.practice === false && ' Your senders’ own signing secrets aren’t shown. If you lost one, make a new one at the sender.'}
         </p>
         {data.sources.filter((source) => source.kind !== 'custom').map((source) => (
@@ -260,7 +271,7 @@ function Connect() {
         {data.apps.map((app) => (
           <div key={app.name} className={styles.pair}>
             <h4>{app.name}</h4>
-            <Secret label={`${app.name} secret`} text={app.secret} />
+            {app.secret ? <Secret label={`${app.name} secret`} text={app.secret} /> : <p className="small">Use the signing secret issued when the operator added this app.</p>}
           </div>
         ))}
       </section>

@@ -20,7 +20,7 @@ const headline = async (store: Store) => {
   return describeNow(await now(store), (iso) => iso);
 };
 const openAlerts = async (kind: string) => (await alertsOf(pool, kind)).filter((alert) => !alert.closed_at);
-const drop = (store: Store, delivery: { id: string }) => dismiss(pool, store.workspaceId, delivery.id);
+const drop = (store: Store, delivery: { id: string; version: string }) => dismiss(pool, store.workspaceId, delivery.id, delivery.version);
 
 /** A payment from a customer we can name, turned down by the Orders app and taken by the other. */
 async function turnedDown(store: Store, id = 'evt_1') {
@@ -32,6 +32,19 @@ async function turnedDown(store: Store, id = 'evt_1') {
 }
 
 describe('one event', () => {
+  test('a stale tab cannot cancel a resend or undo a dismissal', async () => {
+    const store = await createStore(pool);
+    const first = await turnedDown(store);
+    expect(await sendAgain(pool, store.workspaceId, first.id, first.version)).toBe(1);
+    expect(await drop(store, first)).toBe(0);
+    await drain(pool, store.orders, 422);
+    const second = await deliveryOf(pool, first.event_id, store.orders);
+    expect(await drop(store, first)).toBe(0);
+    expect(await drop(store, second)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, second.id, second.version)).toBe(0);
+    expect((await deliveryOf(pool, first.event_id, store.orders)).state).toBe('dismissed');
+  });
+
   test('dismissing what was turned down clears everything that asked for her, and keeps every try', async () => {
     const store = await createStore(pool);
     const delivery = await turnedDown(store);
@@ -86,17 +99,17 @@ describe('one event', () => {
     const store = await createStore(pool);
     await turnedDown(store);
     const [taken] = await deliveriesOf(pool, store.analytics);
-    const tried = (await deliveryOf(pool, taken.event_id, store.analytics)).tried_text;
+    const tried = (await deliveryOf(pool, taken.event_id, store.analytics)).version;
     await sendAgain(pool, store.workspaceId, taken.id, tried, true);
     await drain(pool, store.analytics, 422);
     expect((await now(store)).apps[1]).toMatchObject({ extraFailed: 1 });
-    expect(await drop(store, taken)).toBe(1);
+    expect(await drop(store, await deliveryOf(pool, taken.event_id, store.analytics))).toBe(1);
     expect((await now(store)).apps[1]).toMatchObject({ extraFailed: 0, dismissed: 0 });
     expect((await deliveriesOf(pool, store.analytics))[0].state).toBe('accepted');
 
-    const again = (await deliveryOf(pool, taken.event_id, store.analytics)).tried_text;
+    const again = (await deliveryOf(pool, taken.event_id, store.analytics)).version;
     await sendAgain(pool, store.workspaceId, taken.id, again, true);
-    expect(await drop(store, taken)).toBe(1);
+    expect(await drop(store, await deliveryOf(pool, taken.event_id, store.analytics))).toBe(1);
     expect(await claim(pool, store.analytics)).toEqual([]);
     expect((await deliveriesOf(pool, store.analytics))[0].state).toBe('accepted');
   });
@@ -158,7 +171,7 @@ describe('undo', () => {
     const store = await createStore(pool);
     const delivery = await turnedDown(store);
     await drop(store, delivery);
-    expect(await sendAgain(pool, store.workspaceId, delivery.id, delivery.tried_text)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, delivery.id, (await deliveryOf(pool, delivery.event_id, store.orders)).version)).toBe(1);
     expect((await now(store)).followUp.outstanding).toBe(1);
     await drain(pool, store.orders, 200);
     expect(await deliveryOf(pool, delivery.event_id, store.orders)).toMatchObject({ state: 'accepted', dismissed_at: null });
@@ -168,7 +181,7 @@ describe('undo', () => {
     const store = await createStore(pool);
     const delivery = await turnedDown(store);
     await drop(store, delivery);
-    await sendAgain(pool, store.workspaceId, delivery.id, delivery.tried_text);
+    await sendAgain(pool, store.workspaceId, delivery.id, (await deliveryOf(pool, delivery.event_id, store.orders)).version);
     await drain(pool, store.orders, 422);
     expect(await openAlerts('turned_down')).toHaveLength(1);
     expect((await now(store)).apps[0]).toMatchObject({ needsYou: 1, dismissed: 0 });
@@ -196,7 +209,7 @@ describe('everything an app turned down', () => {
     const store = await createStore(pool);
     const [first] = [await turnedDown(store, 'evt_1'), await turnedDown(store, 'evt_2')];
     const seen = (await now(store)).apps[0]!.rejectedAsOf!;
-    await sendAgain(pool, store.workspaceId, first.id, first.tried_text);
+    await sendAgain(pool, store.workspaceId, first.id, first.version);
     await drain(pool, store.orders, 422);
     expect(await dismissAll(pool, store.workspaceId, store.orders, seen)).toBe(1);
     expect((await deliveryOf(pool, first.event_id, store.orders)).state).toBe('needs_you');

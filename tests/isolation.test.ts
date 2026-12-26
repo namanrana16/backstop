@@ -62,7 +62,7 @@ async function busyStore(mark = THEIRS) {
   const delivery = await deliveryOf(pool, event, store.orders);
   const { rows: apps } = await pool.query('select rejection_version::text as version, signing_secret as secret from apps where workspace_id = $1 order by created_at', [store.workspaceId]);
   return {
-    ...store, event, raw, delivery: delivery.id as string, lastTriedAt: delivery.tried_text as string,
+    ...store, event, raw, delivery: delivery.id as string, deliveryVersion: delivery.version as string,
     version: apps[0].version as string, appSecrets: apps.map(({ secret }) => secret as string),
   };
 }
@@ -92,8 +92,8 @@ const LINES: Record<string, Line> = {
   'GET events/[id]': { route: event, stranger: 404, id: ofEvent },
   'GET events/[id]/body': { route: eventBody, stranger: 404, id: ofEvent },
   'GET events/[id]/attempts': { route: attempts, stranger: [], id: ofEvent, query: (of) => `?delivery=${of.delivery}&before=2` },
-  'POST deliveries/[id]/send-again': { route: sendAgain, stranger: { sent: 0 }, id: ofDelivery, body: (of) => ({ lastTriedAt: of.lastTriedAt, confirmDuplicate: true }) },
-  'POST deliveries/[id]/dismiss': { route: dismiss, stranger: { dismissed: 0 }, id: ofDelivery },
+  'POST deliveries/[id]/send-again': { route: sendAgain, stranger: { sent: 0 }, id: ofDelivery, body: (of) => ({ version: of.deliveryVersion, confirmDuplicate: true }) },
+  'POST deliveries/[id]/dismiss': { route: dismiss, stranger: { dismissed: 0 }, id: ofDelivery, body: (of) => ({ version: of.deliveryVersion }) },
   'POST apps/[id]/send-all-again': { route: sendAllAgain, stranger: { sent: 0 }, id: ofApp, body: version },
   'POST apps/[id]/send-these-again': { route: sendTheseAgain, stranger: { sent: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
   'POST apps/[id]/dismiss-all': { route: dismissAll, stranger: { dismissed: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
@@ -249,7 +249,7 @@ describe('a NUL character, which Postgres takes nowhere', () => {
     expect((await call('GET now', `${store.token}\0`, store)).status).toBe(404);
     expect((await call('GET events/[id]', store.token, { ...store, event: '\0' })).status).toBe(404);
     expect((await call('POST apps/[id]/send-all-again', store.token, { ...store, version: '\0' })).status).toBe(400);
-    expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, lastTriedAt: '\0' })).status).toBe(400);
+    expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, deliveryVersion: '\0' })).status).toBe(400);
   });
 });
 
@@ -294,6 +294,7 @@ describe('links and secrets', () => {
 
     await pool.query('update workspaces set practice = false where id = $1', [store.workspaceId]);
     const { text } = await call('GET setup', store.token, store);
+    for (const secret of store.appSecrets) expect(text.includes(secret)).toBe(false);
     for (const { secret, token } of Object.values(store.sources)) {
       expect(text).toContain(token);
       if (secret) expect(text).not.toContain(secret);

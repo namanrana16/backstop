@@ -98,6 +98,8 @@ export const PRACTICE_BYTES = 5 * MB;
 export const ALL_PRACTICE_BYTES = 300 * MB;
 /** Above this, a store nobody has visited for a day makes room for others. Otherwise it stays for a week. */
 export const PRACTICE_CROWDED_BYTES = 240 * MB;
+/** 80% of the event ceiling in migration 013. Tiny events can fill the slots before the byte limit. */
+export const PRACTICE_CROWDED_EVENTS = 40_000;
 /**
  * An office shares one address. All their stores together hold at most ten times PRACTICE_BYTES (migration 007), however
  * many there are, so 50 of those 300 MB.

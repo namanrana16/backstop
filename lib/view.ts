@@ -81,6 +81,8 @@ export interface NowView {
   followUp: FollowUp;
   events: number;
   eventsToday: number;
+  /** An active setup issue can clear before the next sweep. The request still failed. */
+  refused?: { source: string; kind: SourceKind; signatureAt: string | null; compressedAt: string | null }[];
   /** Of those, the ones that some app never accepted: she handled them herself, or that app was removed. */
   dismissedToday: number;
   /** Whether there is any such event, however old. Then it can't be said that everything arrived. */
@@ -134,7 +136,7 @@ export interface DeliveryView {
   nextTry: string | null;
   acceptedAt: string | null;
   dismissedAt: string | null;
-  lastTriedAt: string | null;
+  version: string;
   held: boolean;
   /** The app was removed since. What it was sent stays on record, and nothing more can be done for it. */
   removed: boolean;

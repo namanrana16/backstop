@@ -148,6 +148,7 @@ async function story(token) {
   check('the alert has the right number', view.alerts.find(({ kind }) => kind === 'turned_down')?.count === burst.accepted, view.alerts.map(({ kind, count }) => [kind, count]));
   // It goes out 15 seconds after the first one was turned down, so on a slow day it may count fewer than all.
   check('she got one message, not one for each event', told(view).length === 1, told(view).length);
+  check('alerts do not contain the private workspace link', view.inbox.every(({ text }) => !text.includes(token)));
 
   console.log('\nOrders app is fixed, and one press gets them back');
   await setOrders('working');
@@ -188,6 +189,12 @@ async function story(token) {
   check('the same payment sent twice is one event', once.status === 200 && twice.data?.repeat === true && once.data?.id === twice.data?.id, [once.status, twice.data]);
   check('it is kept exactly as it came', (await call(at(`/events/${once.data?.id}/body`))).text === raw);
   check('a compressed body is refused, not kept unreadable', (await post('custom', gzipSync(raw), { 'content-encoding': 'gzip' })).status === 415);
+  const key = { 'idempotency-key': randomUUID() };
+  const custom = await post('custom', raw, key);
+  check('a changed body cannot reuse a Custom key', custom.status === 200 && (await post('custom', '{}', key)).status === 409);
+  const history = (await now()).refused ?? [];
+  check('a later good payment leaves the refused request visible', history.some((r) => r.kind === 'stripe' && r.signatureAt));
+  check('compression refusal is visible in Now', history.some((r) => r.kind === 'custom' && r.compressedAt));
 }
 
 async function full() {

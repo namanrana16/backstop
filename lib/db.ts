@@ -27,12 +27,13 @@ export function openPool(url: string, max: number, timeoutMs = DATABASE_TIMEOUT_
 }
 
 /** Runs `work` in one transaction: all of it happens, or none of it. */
-export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<T>, mode: 'write' | 'snapshot' = 'write'): Promise<T> {
   const client = await pool.connect();
   let broken: Error | undefined;
   try {
     // If we vanish without a goodbye, the database ends the transaction itself and frees its locks.
-    await client.query(`begin; set local idle_in_transaction_session_timeout = ${pool.options.query_timeout ?? DATABASE_TIMEOUT_MS}`);
+    const begin = mode === 'snapshot' ? 'begin isolation level repeatable read read only' : 'begin';
+    await client.query(`${begin}; set local idle_in_transaction_session_timeout = ${pool.options.query_timeout ?? DATABASE_TIMEOUT_MS}`);
     const result = await work(client);
     await client.query('commit');
     return result;

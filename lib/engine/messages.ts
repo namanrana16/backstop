@@ -152,7 +152,7 @@ export async function dueMessages(pool: pg.Pool, publicUrl: string): Promise<(()
 }
 
 async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Promise<void> {
-  const problem = await post(addressOf(message, publicUrl), `${alertMessage(message)} ${publicUrl}/w/${message.token}`);
+  const problem = await post(addressOf(message, publicUrl), alertMessage(message));
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
   if (!problem) {
     await pool.query(

@@ -1,4 +1,5 @@
 import { database } from './db';
+import { readBody } from './engine/receive';
 import type { EventMatch } from './events';
 import { findWorkspace, type Workspace } from './now';
 import { readInstant } from './time';
@@ -31,6 +32,7 @@ export function route(handler: Handler) {
 
 async function answer(handler: Handler, request: Request, params: Params): Promise<Response> {
   try {
+    requireSameOrigin(request);
     const workspace = await findWorkspace(database(), params.ws ?? '');
     if (!workspace) throw new Problem(404, "This workspace doesn't exist or was cleared.");
     const result = await handler({ request, workspace, params });
@@ -38,7 +40,8 @@ async function answer(handler: Handler, request: Request, params: Params): Promi
   } catch (error) {
     if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
     if ((error as { code?: string }).code === NUL_REFUSED) return Response.json({ error: "We can't read that. It has a character that no text has." }, { status: 400 });
-    console.error('Request failed:', error);
+    // A database error can include the entire offending row, including credentials.
+    console.error('Request failed:', error instanceof Error ? error.name : 'Unknown error');
     return Response.json({ error: "Backstop couldn't do that. Try again in a moment." }, { status: 500 });
   }
 }
@@ -48,20 +51,48 @@ export function requireId(value: unknown, what: string): string {
   return value;
 }
 
+/** CLI clients may omit browser headers. */
+export function requireSameOrigin(request: Request) {
+  if (request.method === 'GET' || request.method === 'HEAD') return;
+  const site = request.headers.get('sec-fetch-site');
+  const origin = request.headers.get('origin');
+  const expected = new URL(request.url).origin;
+  const publicOrigin = URL.parse(process.env.PUBLIC_URL ?? '')?.origin;
+  if ((site && !['same-origin', 'none'].includes(site)) ||
+      (origin !== null && origin !== expected && origin !== publicOrigin)) {
+    throw new Problem(403, 'Open Backstop directly to do that.');
+  }
+}
+
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const body: unknown = await request.json().catch(() => null);
+  const raw = await readBody(request, 16 * 1024);
+  if (!raw) throw new Problem(413, 'This request is too large. Keep it under 16 KB.');
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new Problem(400, 'Expected a JSON object.');
+  }
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Problem(400, 'Expected a JSON object.');
   return body as Record<string, unknown>;
+}
+
+export function deliveryVersion(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 100 || value.includes('\0')) {
+    throw new Problem(400, 'Refresh the event and check the latest try.');
+  }
+  return value;
 }
 
 /** The search and the times of the Events page. One that can't be read is refused: leaving it out would match more. */
 export function readMatch({ q = '', from = '', to = '' }: Record<string, unknown>): EventMatch {
   if (typeof q !== 'string') throw new Problem(400, "We can't read that search.");
+  if (q.length > 200) throw new Problem(400, 'Search for up to 200 characters.');
   const time = (value: unknown) => {
     if (value === '') return undefined;
     const instant = readInstant(value);
     if (!instant) throw new Problem(400, "We can't read that time. Pick it again.");
     return instant;
   };
-  return { search: q.slice(0, 200), from: time(from), to: time(to) };
+  return { search: q, from: time(from), to: time(to) };
 }

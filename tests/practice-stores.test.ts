@@ -56,9 +56,10 @@ describe('opening practice stores', () => {
     const from = (site?: string) => open(new Request('http://backstop.test/api/workspaces', { method: 'POST', headers: site ? { 'sec-fetch-site': site } : {} }));
     const refused = await from('cross-site');
     expect(refused.status).toBe(403);
-    expect((await refused.json()).error).toMatch(/Backstop's own page/);
+    expect((await refused.json()).error).toMatch(/Open Backstop directly/);
+    expect((await from('same-site')).status).toBe(403);
     expect(await count(pool, 'workspaces')).toBe(0);
-    for (const site of ['same-origin', 'same-site', 'none', undefined]) expect((await from(site)).status).toBe(200);
+    for (const site of ['same-origin', 'none', undefined]) expect((await from(site)).status).toBe(200);
   });
 
   test('its link is not kept in any cache', async () => {
@@ -95,6 +96,13 @@ describe('opening practice stores', () => {
     expect(rows[0].practice_bytes).toBeLessThan(10 * PRACTICE_BYTES);
     const stranger = await storeOf(pool, (await (await press(STRANGER)).json()).token);
     expect((await send(stranger, big)).status).toBe(200);
+  });
+
+  test('two stores cannot both spend the same remaining visitor space', async () => {
+    const [full, a, b] = [await opened(RIYA), await opened(RIYA), await opened(RIYA)];
+    await pool.query('update workspaces set used_bytes = $2 where id = $1', [full.workspaceId, 10 * PRACTICE_BYTES - 1600]);
+    const results = await Promise.all([a, b].map((store) => send(store, Buffer.alloc(1024))));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
   });
 
   test('a full visitor hears what to do, and "Start over" helps', async () => {

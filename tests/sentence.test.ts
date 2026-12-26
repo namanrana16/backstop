@@ -105,7 +105,7 @@ group('the sentence', () => {
   test('asks for her when events are overdue, though the lane is only held', () => {
     const late = { ...down, oldestOpen: ago(34 * 60) };
     const { text, detail } = say({ apps: [late], alerts: [alert({ kind: 'overdue', count: 4 })] });
-    expect(text).toBe("Orders app hasn't taken 4 events for over 34 minutes.");
+    expect(text).toBe("4 events are overdue for Orders app. The oldest has waited 34 minutes.");
     expect(detail).toContain('All 37 events still on the way are safe here');
   });
 

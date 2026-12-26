@@ -1,3 +1,4 @@
+import { DELIVERY_VERSION } from '@/lib/events';
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import type pg from 'pg';
@@ -100,11 +101,11 @@ export const appRow = async (pool: pg.Pool, id: string) =>
   (await pool.query('select * from apps where id = $1', [id])).rows[0];
 
 export const deliveryOf = async (pool: pg.Pool, eventId: string, appId: string) =>
-  (await pool.query('select *, last_tried_at::text as tried_text from deliveries where event_id = $1 and app_id = $2',
+  (await pool.query(`select *, ${DELIVERY_VERSION} as version from deliveries where event_id = $1 and app_id = $2`,
     [eventId, appId])).rows[0];
 
 export const deliveriesOf = async (pool: pg.Pool, appId: string) =>
-  (await pool.query('select * from deliveries where app_id = $1 order by created_at', [appId])).rows;
+  (await pool.query(`select *, ${DELIVERY_VERSION} as version from deliveries where app_id = $1 order by created_at`, [appId])).rows;
 
 export const attemptsOf = async (pool: pg.Pool, deliveryId: string) =>
   (await pool.query('select * from attempts where delivery_id = $1 order by number', [deliveryId])).rows;

@@ -165,7 +165,7 @@ function Events() {
       {isLoading && !stuck && !data && <div className={styles.blank} aria-busy="true" aria-label="Loading events">{Array.from({ length: 8 }, (_, index) => <span key={index} />)}</div>}
       {data && events.length === 0 && <Nothing search={filter.q} timed={Boolean(filter.from || filter.to)} chosen={Boolean(filter.app || filter.state)} clear={(all) => change({ ...(all && { q: '' }), app: '', state: '', from: '', to: '' })} />}
       {events.length > 0 && (
-        <div className={styles.table}>
+        <div className={styles.table} data-many={apps.length > 3 || undefined}>
           <div className={`${styles.row} ${styles.names}`} aria-hidden="true">
             <span>Arrived</span>
             <span>Event</span>
@@ -176,7 +176,7 @@ function Events() {
           </div>
           <ol ref={list} className={styles.list}>
           {events.map((event) => (
-            <Row key={event.id} event={event} apps={apps} href={`/w/${token}/events/${event.id}`} />
+            <Row key={event.id} event={event} apps={apps} href={`/w/${token}/events/${event.id}${params.size ? `?${params}` : ''}`} />
           ))}
           </ol>
         </div>
@@ -224,6 +224,7 @@ function Search({ value, onChange }: { value: string; onChange: (value: string) 
       <input
         ref={input}
         id="search"
+        maxLength={200}
         type="search"
         value={text}
         autoComplete="off"

@@ -51,7 +51,7 @@ export default function Front({ configured }: { configured: boolean }) {
           <span>Analytics app</span>
           <Stamp>Accepted 08:21</Stamp>
         </div>
-        <figcaption className="quiet small">One event, a copy for each app, stamped when the app takes it.</figcaption>
+        <figcaption className="quiet small">Example of one event, a copy for each app, stamped when the app takes it.</figcaption>
       </figure>
     </main>
   );

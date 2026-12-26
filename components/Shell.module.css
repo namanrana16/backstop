@@ -107,4 +107,8 @@
   .withPanel .main {
     padding-bottom: 60vh;
   }
+
+  .withPanel .main :focus {
+    scroll-margin-bottom: 56vh;
+  }
 }

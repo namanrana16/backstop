@@ -513,7 +513,11 @@ describe('cleaning up', () => {
   });
 
   // Six visitors can fill the space of all practice stores. Then everyone else's samples are refused.
-  test.each([[240, ['day old', 'real', 'week old']], [241, ['real', 'today']]])('with %i MB in all practice stores', async (mb, expected) => {
+  test.each([
+    [240, 0, ['day old', 'real', 'week old']],
+    [241, 0, ['real', 'today']],
+    [1, 40_001, ['real', 'today']],
+  ])('with %i MB and %i events in all practice stores', async (mb, events, expected) => {
     const ages: Record<string, string> = { 'week old': '6 days', 'day old': '25 hours', today: '23 hours', real: '400 days' };
     const names = new Map<string, string>();
     for (const [name, ago] of Object.entries(ages)) {
@@ -522,7 +526,7 @@ describe('cleaning up', () => {
       names.set(workspaceId, name);
       await pool.query('update workspaces set last_seen_at = now() - $2::interval, practice = $3 where id = $1', [workspaceId, ago, name !== 'real']);
     }
-    await pool.query('insert into worker_status (practice_bytes) values ($1)', [mb * 1024 * 1024]);
+    await pool.query('insert into worker_status (practice_bytes, practice_events) values ($1, $2)', [mb * 1024 * 1024, events]);
     const { workspaceId: expired } = await createStore(pool);
     await pool.query(`update workspaces set last_seen_at = now() - interval '8 days' where id = $1`, [expired]);
 

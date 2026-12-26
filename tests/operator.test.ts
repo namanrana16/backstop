@@ -216,8 +216,8 @@ describe('remove-app', () => {
     const [settled] = (await deliveriesOf(pool, store.orders)).filter(({ state }) => state === 'dismissed');
     const old = await deliveryOf(pool, settled.event_id, store.orders);
     const taken = await deliveryOf(pool, accepted[0]!, store.orders);
-    expect(await sendAgain(pool, store.workspaceId, old.id, old.tried_text)).toBe(0);
-    expect(await sendAgain(pool, store.workspaceId, taken.id, taken.tried_text, true)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, old.id, old.version)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, taken.id, taken.version, true)).toBe(0);
     expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(0);
     expect(await dismissAll(pool, store.workspaceId, store.orders, '2999-01-01T00:00:00Z')).toBe(0);
     expect(await backfill(pool, store.workspaceId, store.orders)).toBe(0);
@@ -310,4 +310,12 @@ test('backfill sends the oldest event first', async () => {
   await backfill(pool, store.workspaceId, store.orders);
   await sweepAlerts(pool);
   expect(await alertsOf(pool, 'overdue')).toEqual([]);
+});
+
+test('operator rejects embedded credentials and local or literal destinations', async () => {
+  const token = await workspace();
+  for (const address of ['https://localhost', 'https://127.0.0.1', 'https://[::1]', 'https://user@orders.example.com', 'https://app.internal']) {
+    await expect(run('app', token, 'Orders', address)).rejects.toThrow(/public HTTPS/);
+  }
+  expect((await pool.query('select id from apps')).rowCount).toBe(0);
 });

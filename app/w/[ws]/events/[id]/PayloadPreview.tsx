@@ -12,7 +12,7 @@ export function PayloadPreview({ body, wrap }: { body: string; wrap: boolean }) 
       <pre className={wrap ? styles.wrapped : undefined} tabIndex={0} aria-label="Payload">
         {text}
       </pre>
-      {cut && <p>That is the start. &ldquo;Copy the original&rdquo; gives you all of it.</p>}
+      {cut && <p>That is the start. Download the original for all the bytes.</p>}
     </>
   );
 }

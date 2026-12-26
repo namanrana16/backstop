@@ -31,9 +31,9 @@ interface Source {
  * The body as it came, or null once it is over the limit. What it says about its size saves reading it at all,
  * but that may be missing or wrong. So never more than the limit is kept in memory.
  */
-export async function readBody({ body, headers }: Request): Promise<Buffer | null> {
+export async function readBody({ body, headers }: Request, limit = MAX_BODY_BYTES): Promise<Buffer | null> {
   if (!body) return Buffer.alloc(0);
-  if (Number(headers.get('content-length')) > MAX_BODY_BYTES) {
+  if (Number(headers.get('content-length')) > limit) {
     await body.cancel();
     return null;
   }
@@ -41,7 +41,7 @@ export async function readBody({ body, headers }: Request): Promise<Buffer | nul
   let size = 0;
   for await (const chunk of body) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) return null; // Leaving the loop cancels the rest.
+    if (size > limit) return null; // Leaving the loop cancels the rest.
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
@@ -63,7 +63,10 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     const source = await findSource(pool, request.token);
     if (!source) return refuse(404, 'No source has this address.');
 
-    if (compressed(request.headers)) return refuse(415, 'Send the body uncompressed. Your app gets exactly these bytes, and could not read them.');
+    if (compressed(request.headers)) {
+      await pool.query('update sources set compressed_at = now() where id = $1', [source.id]);
+      return refuse(415, 'Send the body uncompressed. Your app gets exactly these bytes, and could not read them.');
+    }
     const { raw, headers } = request;
     if (!raw || raw.length > MAX_BODY_BYTES) {
       await countTooLarge(pool, source.id);
@@ -78,6 +81,9 @@ export async function receive(pool: pg.Pool, request: ReceiveRequest): Promise<R
     const saved = await save(pool, source, { raw, headers }, description);
     return { status: 200, body: { id: saved.id, repeat: saved.repeat } };
   } catch (error) {
+    if ((error as { code?: string }).code === 'BS004') {
+      return refuse(409, 'This Idempotency-Key was used for a different body. Use a new key for a new event.');
+    }
     const full = FULL[(error as { code?: string }).code ?? ''];
     if (full) {
       await noteTurnedAway(pool, request.token, full.why);
@@ -153,7 +159,7 @@ function keptHeaders(headers: Headers): Record<string, string> {
   return Object.fromEntries([...headers].filter(([name]) => KEPT_HEADERS.test(name)));
 }
 
-/** One call, so that no lock waits for the network. All of it is saved, or none: migrations/007_practice_limits.sql. */
+/** One call, so that no lock waits for the network. All of it is saved, or none: migrations/013_intake_safety.sql. */
 async function save(pool: pg.Pool, source: Source, { raw, headers }: Incoming, event: Description) {
   const { rows } = await pool.query<{ id: string; repeat: boolean }>(
     `select id, repeat from save_event($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,

@@ -59,7 +59,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
 }
 
 export async function sendSummary(pool: pg.Pool, publicUrl: string, summary: Summary): Promise<void> {
-  const problem = await post(addressOf(summary, publicUrl), `${holdSummary(summary)} ${publicUrl}/w/${summary.token}`);
+  const problem = await post(addressOf(summary, publicUrl), holdSummary(summary));
   if (problem) {
     await pool.query(`update alerts set send_error = $2, first_failed_at = coalesce(first_failed_at, now()) where id = $1`, [summary.latest, problem]);
     return;

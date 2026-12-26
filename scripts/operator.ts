@@ -2,6 +2,7 @@
 // For whoever runs Backstop: sets up a real workspace, its senders and its apps.
 // Only here can someone point our server at an address, so visitors never can.
 import { parseArgs } from 'node:util';
+import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import type pg from 'pg';
 import { isId } from '../lib/api';
@@ -34,6 +35,12 @@ class Mistake extends Error {}
 function httpsAddress(text = ''): string {
   const url = URL.parse(text);
   if (url?.protocol !== 'https:') throw new Mistake('The address must start with https://');
+  // A guard against operator mistakes. Private networks still need to be blocked at egress.
+  const host = url.hostname.replace(/\.$/, '');
+  if (url.username || url.password || !host.includes('.') || isIP(host) ||
+      /\.(localhost|local|internal)$/.test(host) || host === URL.parse(site)?.hostname.replace(/\.$/, '')) {
+    throw new Mistake('Use a public HTTPS hostname outside Backstop, without embedded credentials.');
+  }
   return url.href;
 }
 
@@ -62,8 +69,7 @@ The old one stopped working just now. Nothing else changed, so whoever had it ma
 - your apps' signing secrets
 - the receiving addresses. The one for Custom events needs no signature
 
-Alerts carry the new address from now on. If the old one got out through the channel they go to, send them
-somewhere else with the alerts command, using the new link, and then run new-link once more.`;
+Alerts no longer include the workspace link. Remove old links from shared channels.`;
 }
 
 async function addSource(db: pg.Pool, workspaceId: string, kind: string, name: string | undefined, secret: string | undefined) {

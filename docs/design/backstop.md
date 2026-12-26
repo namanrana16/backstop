@@ -6,7 +6,7 @@ Status: built on 23 December 2026. The following corrections from [functional QA
 
 - A rejection stays unresolved across retries until the app accepts it. A rejected manual copy after an earlier acceptance is shown on that app's row, and never puts the customer back on the outstanding list or takes over the headline: nothing is needed from her. All further resends of an accepted copy require confirmation.
 - Send all uses a snapshot of the rejected deliveries and their attempts. Stale submissions cannot retry new failures. An explicit resend starts a new generation. A late success only settles its own generation.
-- Use a current rejection's status and response together. Show when messages are suppressed or exhausted. During recovery, distinguish retries in progress from new requests for intervention. Count late arrivals over 24 hours and report hold duration separately.
+- Use a current rejection's status and response together. Show when messages are suppressed or exhausted. During recovery, distinguish retries in progress from new requests for intervention. Count late arrivals over 7 days and report hold duration separately.
 - Keep the longest active rate-limit deadline even for manual retries. A paused worker means queued, with no immediate retry actions. Retry transient page errors automatically, never more than about 10 seconds apart.
 - Unrouted events stay visible until an operator explicitly backfills them. The operator can change a URL or rotate a source secret without losing the existing identity. Reserve practice capacity atomically on insertion and return it on reset or deletion.
 - Match historical columns by app ID, show payloads laid out in lines with every number exactly as sent, and allow paging back through every attempt. The last chosen Practice mode wins even during rapid keyboard changes.
@@ -16,6 +16,24 @@ Part 1 says what we are building and how it must behave. Part 2 says how.
 Where this document and the code disagree, one of them is a bug.
 
 ---
+
+### Pass 2 recovery and access rules
+
+These rules take precedence over the older examples below.
+
+- Sending or dismissing one copy checks the state, generation and last try shown when the action began. A stale action changes nothing. Both bulk send buttons queue at most the oldest 1,000 rejections per press. The Now button invalidates its snapshot after each batch.
+- A matching signature clears the active setup problem. Now still shows recent refused requests for 24 hours, including unsupported compression. A Custom idempotency key can only be reused with identical bytes. Different bytes return 409.
+- Practice content still has a 5 MiB store limit and a 50 MiB visitor limit. The shared budget reserves another 4 KiB per event for deliveries, attempts and indexes and admits at most 50,000 events. This is an estimate. Repeated attempts can outgrow it, so monitor actual database usage.
+- Only practice stores reveal signing secrets in Connect. Real app secrets are issued by the operator. Real alert messages carry no workspace link. Remote database connections verify the hostname and certificate chain.
+- The slow practice app succeeds after eight seconds. Timeout mode waits beyond the worker deadline. Simulations report their individual intake results.
+
+### Pass 2 rollout
+
+- Run migrations 013 and 014 before rolling out the matching worker and site. Older workers can still put the workspace link in messages, so stop them during cutover. Reload open tabs before replaying. Old single-delivery actions lack a version and will be refused. A Custom key conflict now returns 409.
+- Verify remote database access from the migration runner, web host and worker. Use the provider's DNS hostname. If its issuer is outside Node's trust store, supply the provider CA in `DATABASE_CA_CERT` on each affected runtime, in PEM format with real line breaks or literal `\n`. URL SSL options no longer override certificate verification. Keep private keys out of this setting.
+- The operator controls real destinations. Check existing endpoints before rollout. Use only trusted public HTTPS hostnames. Block private networks and metadata destinations at worker egress. The CLI catches obvious host and address mistakes, but cannot enforce where DNS points later. Redirects are never followed.
+- After rollout, check the worker heartbeat and run the full practice story against the matching release. Watch actual disk space as well as admission counts. More than 40,000 practice events or 240 MiB reserved shortens the idle retention period to a day. Only practice stores expire.
+- Copying a follow-up list is all or nothing. Above 10,000 people or a 4 MiB JSON response, the operator gets a visible error and can review smaller groups in Events.
 
 # Part 1. Feature specification
 
@@ -231,7 +249,7 @@ A hold is recorded in the same table so the page can say "down from 02:14 to 02:
 | Button | Acts on |
 |---|---|
 | **Send again**, one event to one app | A delivery that needs her. Also an accepted one, after "Orders app already accepted this. It may act on it twice." |
-| **Send all again**, per app | Every delivery that needs her for that app |
+| **Send all again**, per app | The oldest 1,000 deliveries that need her for that app |
 | **Send these again**, on Events with one app and Needs you chosen | The part of that list which the search and the times match, on every page. The oldest 1,000 at most |
 | **I've handled this**, one event to one app | A delivery that needs her, or one still waiting. It becomes `dismissed`: we stop sending it |
 | **I've handled these**, per app | Every delivery that needed her for that app when she pressed it |
@@ -488,7 +506,7 @@ Keep only useful headers: content type, user agent, and the sender's own. Never 
 
 What counts is everything of the sender's that we store: body, headers, id, type and customer. A sender chooses all of them.
 
-A visitor is the address in `x-forwarded-for`, which Vercel sets itself so that it can't be made up. Of an IPv6 address only the first half counts: a home or a server gets a whole /64, so one machine could otherwise be a new visitor with every request. An IPv4 address written as IPv6 is still that IPv4 address. We keep only a hash of it, keyed with `VISITOR_SALT`. Without the key an address could be found by trying all of them. If the salt isn't set, each copy of the site makes up its own, so the limit is looser but still holds no address. With no such header, as on your own computer, only the other limits apply. People behind one office connection share an address, and so share the 10.
+A visitor is the address in `x-forwarded-for`, which Vercel sets itself so that it can't be made up. Of an IPv6 address only the first half counts: a home or a server gets a whole /64, so one machine could otherwise be a new visitor with every request. An IPv4 address written as IPv6 is still that IPv4 address. We keep only a hash of it, keyed with `VISITOR_SALT`. Without the key an address could be found by trying all of them. If the salt isn't set, each copy of the site makes up its own, so the limit is looser but still holds no address. With no such header, as on your own computer, only the other limits apply. People behind one office connection share an address, and so share the 30.
 
 | Sender | Header | Check |
 |---|---|---|
@@ -627,7 +645,7 @@ An app's own secret has nowhere else to be read, so Connect does show it, and hi
 
 **An event page says that a request was signed, never the signature.** Shopify and GitHub sign only the body, so body and signature together are enough to post the event again as a new one.
 
-**A link that got out can be replaced.** `new-link` swaps it in one step: from that moment the API answers 404 to the old one, and an open page says within seconds that the workspace is gone. Senders and apps notice nothing. It can't take back what was read before: events, the apps' secrets, and the Custom address, which needs no signature. The command says so. Alerts carry the new link from then on, so if it got out through the channel they go to, that has to change too.
+**A link that got out can be replaced.** `new-link` swaps it in one step: from that moment the API answers 404 to the old one, and an open page says within seconds that the workspace is gone. Senders and apps notice nothing. It can't take back what was read before: events, the apps' secrets, and the Custom address, which needs no signature. The command says so. Real alerts omit workspace links.
 
 ## 15. API and commands
 

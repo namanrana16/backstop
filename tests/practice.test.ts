@@ -1,3 +1,5 @@
+import { sampleReport } from '@/lib/words';
+import { DELIVERY_VERSION } from '@/lib/events';
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { POST as burst } from '@/app/api/w/[ws]/practice/burst/route';
 import { POST as dismissAll } from '@/app/api/w/[ws]/apps/[id]/dismiss-all/route';
@@ -128,8 +130,12 @@ test('"I\'ve handled these" without a time we can read is refused, and never mea
 describe('sending again and again', () => {
   const params = (id: string) => ({ params: Promise.resolve({ ws: store.token, id }) });
   const press = (body: object = {}) => new Request('http://backstop.test', { method: 'POST', body: JSON.stringify(body) });
+  const resend = async (delivery: string) => {
+    const { rows } = await pool.query('select ' + DELIVERY_VERSION + ' as version from deliveries where id = $1', [delivery]);
+    return sendOneAgain(press({ version: rows[0].version }), params(delivery));
+  };
   const BUTTONS: [string, (delivery: string) => Promise<Response>][] = [
-    ['one event', (delivery) => sendOneAgain(press(), params(delivery))],
+    ['one event', resend],
     ['all of them', () => sendAll(press({ version: '0' }), params(store.orders))],
     ['these', () => sendThese(press({ asOf: '2099-01-01T00:00Z' }), params(store.orders))],
     ['try now', () => tryAppNow(press(), params(store.orders))],
@@ -161,7 +167,7 @@ describe('sending again and again', () => {
   test.each(['first', 'retry'])('a try of kind "%s" doesn\'t count', async (kind) => {
     const delivery = await wornOut();
     await pool.query('update attempts set kind = $1', [kind]);
-    expect((await sendOneAgain(press(), params(delivery))).status).toBe(200);
+    expect((await resend(delivery)).status).toBe(200);
   });
 
   test('"Start over" gives a fresh start', async () => {
@@ -169,4 +175,18 @@ describe('sending again and again', () => {
     await emptyStore(pool, store.workspaceId);
     expect((await sendThese(press({ asOf: '2099-01-01T00:00Z' }), params(store.orders))).status).toBe(200);
   });
+});
+
+test('timeout mode survives a round trip independently of slow success', async () => {
+  await setMode(pool, store.workspaceId, store.orders, 'timeout');
+  expect((await appRow(pool, store.orders)).practice_mode).toBe('timeout');
+  expect((await appRow(pool, store.analytics)).practice_mode).toBe('working');
+});
+
+test('practice distinguishes refusals and uncertain results from saves', () => {
+  const report = sampleReport({ sent: 8, accepted: ['a', 'b'], refused: { 'no answer': 4, 429: 2 } });
+  expect(report).toContain('2 of 8 confirmed saved');
+  expect(report).toContain('2 refused');
+  expect(report).toContain('4 without a reply');
+  expect(report).toContain('limit reached');
 });

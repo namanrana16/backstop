@@ -7,6 +7,9 @@ import { clock, request, useAction } from '@/components/live';
 import { AppCopies } from '@/components/AppCopies';
 import { Question, useQuestion } from '@/components/Question';
 import { useStore } from '@/components/Shell';
+import { sampleReport } from '@/lib/words';
+import type { SendReport } from '@/lib/practice/practice';
+import { RESEND_AT_ONCE } from '@/lib/engine/policy';
 import { alertMessage, alsoHeld, count, describe, gapText, heldDetail, heldText, workerPaused, type Sentence } from '@/lib/sentence';
 import type { AlertView, AppView, NowView } from '@/lib/view';
 import styles from './now.module.css';
@@ -29,6 +32,17 @@ export default function NowPage() {
     <div className={styles.now}>
       <Lead now={now} sentence={sentence} />
       {rest.length > 0 && <OtherAlerts alerts={rest} apps={now.apps} />}
+      {!!now.refused?.length && (
+        <section>
+          <h2>Requests we couldn’t save</h2>
+          {now.refused.map(({ source, kind, signatureAt, compressedAt }, index) => (
+            <div key={index} className={styles.gap}>
+              {signatureAt && <p>{source} · Last signature mismatch at {clock(signatureAt, true)}. Check the sender’s delivery history before resending.{kind === 'github' && ' GitHub won’t retry automatically.'}</p>}
+              {compressedAt && <p>{source} · Compressed body refused at {clock(compressedAt, true)}. Resend the original bytes without compression.</p>}
+            </div>
+          ))}
+        </section>
+      )}
       {now.gaps.length > 0 && (
         <section>
           <h2>Something may be missing</h2>
@@ -136,7 +150,7 @@ function TurnedDownActions({ app, act, primary }: { app: AppView; act: Reported;
   return (
     <div className={styles.ask}>
       <Button primary={primary} busy={act.busy} onClick={() => act.run(`/apps/${app.id}/send-all-again`, { version })}>
-        {one ? 'Send it again' : `Send all ${app.needsYou} again`}
+        {one ? 'Send it again' : app.needsYou > RESEND_AT_ONCE ? `Send the oldest ${RESEND_AT_ONCE.toLocaleString('en')} of ${app.needsYou.toLocaleString('en')} again` : `Send all ${app.needsYou} again`}
       </Button>
       <Button ref={opener} busy={act.busy} onClick={() => ask({ asOf: app.rejectedAsOf!, events: app.needsYou })}>{one ? "I've handled this" : "I've handled these"}</Button>
     </div>
@@ -153,6 +167,14 @@ function useReported() {
     return () => clearTimeout(timer);
   }, [report]);
   const action = useAction(async (path: string, body?: unknown) => {
+    setReport('');
+    if (path === '/practice/send') {
+      const result = await request<SendReport>(`${api}${path}`, { method: 'POST', body });
+      await refresh();
+      if (!result.accepted.length) throw new Error(sampleReport(result));
+      setReport(sampleReport(result));
+      return;
+    }
     const { sent, dismissed } = await request<{ sent?: number; dismissed?: number }>(`${api}${path}`, { method: 'POST', body });
     const changed = 'The list changed. Review the latest events before trying again.';
     if (sent !== undefined && path.endsWith('send-all-again')) setReport(sent ? `${count(sent, 'event')} back in line.` : changed);
@@ -172,9 +194,11 @@ const MESSAGE: Record<AlertView['message'], string> = {
 };
 
 function MessageState({ alert }: { alert: AlertView }) {
+  const { now, openPanel } = useStore();
   return (
     <p className={`${styles.message} quiet small`}>
-      Since {clock(alert.openedAt)}. {MESSAGE[alert.message]}
+      Since {clock(alert.openedAt)}. {MESSAGE[alert.message]}{' '}
+      {now?.practice && alert.message === 'sent' && <Button onClick={openPanel}>See alerts in Practice</Button>}
     </p>
   );
 }

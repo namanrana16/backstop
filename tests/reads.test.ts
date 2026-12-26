@@ -21,6 +21,17 @@ async function arrive(store: Store, body = '{"type":"test"}'): Promise<string> {
   return answer.body.id as string;
 }
 
+test('a dashboard snapshot cannot mix an old count with newly arrived events', async () => {
+  const store = await createStore(pool);
+  await db.transaction(pool, async (connection) => {
+    const events = async () => (await connection.query('select count(*)::int as n from events')).rows[0].n;
+    expect(await events()).toBe(0);
+    await arrive(store);
+    expect(await events()).toBe(0);
+  }, 'snapshot');
+  expect((await now(store)).events).toBe(1);
+});
+
 const now = async (store: Store) => readNow(pool, (await findWorkspace(pool, store.token))!);
 
 test("one store's address shows nothing of another store", async () => {
@@ -109,9 +120,9 @@ test('a rejected extra copy stays accepted and only an explicit confirmation can
   await finish(pool, first!, { status: 200, durationMs: 1 });
   const original = await orders();
   const send = async (confirmDuplicate?: unknown) => {
-    const { id, lastTriedAt } = await orders();
+    const { id, version } = await orders();
     const response = await resend(new Request('http://localhost/', {
-      method: 'POST', body: JSON.stringify({ lastTriedAt, confirmDuplicate }),
+      method: 'POST', body: JSON.stringify({ version, confirmDuplicate }),
     }), { params: Promise.resolve({ ws: store.token, id }) });
     return (await response.json()).sent;
   };

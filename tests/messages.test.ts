@@ -1,3 +1,4 @@
+import { DELIVERY_VERSION } from '@/lib/events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
@@ -55,8 +56,8 @@ test('a queued retry and another 422 never send an all-clear, acceptance sends o
   await drain(pool, store.orders, 422);
   await elapse(pool, SETTLED);
   await run();
-  for (const [version, status] of [['1', 422], ['2', 200]] as const) {
-    await sendAllAgain(pool, store.workspaceId, store.orders, version);
+  for (const status of [422, 200]) {
+    await sendAllAgain(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectionVersion);
     await run();
     expect(received).toHaveLength(1);
     await drain(pool, store.orders, status);
@@ -130,11 +131,12 @@ test('the message about events turned down waits 15 seconds for the rest, so its
   expect(received).toEqual([expect.stringMatching(/^Orders app turned down 10 events with 422/)]);
 });
 
-test('one message when an alert opens and one when it closes, with a link', async () => {
+test('one message when an alert opens and one when it closes, without a workspace link', async () => {
   await open();
   await run();
   await run();
-  expect(received).toEqual([expect.stringMatching(/^Orders app is answering 401 Unauthorized\..*\/w\/[0-9a-f]+$/)]);
+  expect(received).toEqual([expect.stringMatching(/^Orders app is answering 401 Unauthorized\./)]);
+  expect(received[0]).not.toContain('/w/');
   await close();
   await run();
   await run();
@@ -218,8 +220,8 @@ describe('an all-clear that is waiting its hour', () => {
   test('does not go out after she dismisses what an app that refuses again was waiting for', async () => {
     await waiting();
     await refuse(2);
-    const { rows } = await pool.query(`select id from deliveries where app_id = $1`, [store.orders]);
-    for (const { id } of rows) expect(await dismiss(pool, store.workspaceId, id)).toBe(1);
+    const { rows } = await pool.query(`select id, ${DELIVERY_VERSION} as version from deliveries where app_id = $1`, [store.orders]);
+    for (const { id, version } of rows) expect(await dismiss(pool, store.workspaceId, id, version)).toBe(1);
     await elapse(pool, HOUR + 60);
     await run();
     expect(wellMessages()).toEqual([]);
@@ -514,7 +516,7 @@ test('the end of "overdue" says what the app turned down', async () => {
   await sweepAlerts(pool);
   await run();
   expect(received).toContainEqual(expect.stringContaining('Nothing is overdue for Orders app any more. But it turned down 2 events'));
-  expect(received).toContainEqual(expect.stringMatching(/^Nothing is overdue for Analytics app any more\. http/));
+  expect(received).toContainEqual(expect.stringMatching(/^Nothing is overdue for Analytics app any more\.$/));
 });
 
 test('two workers at once send one message', async () => {
@@ -534,6 +536,7 @@ test("messages about an operator's workspace go to its own address, never to the
   await run();
   expect(received).toHaveLength(2);
   expect(addresses).toEqual(['/hooks/riya', '/hooks/riya']);
+  expect(received.some((text) => text.includes(store.token))).toBe(false);
 });
 
 test("an operator's workspace with no address set sends nothing, not even to the practice inbox", async () => {

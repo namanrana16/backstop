@@ -116,7 +116,7 @@ test('what was accepted or turned down before the hold is not counted, nor what 
   await drain(pool, store.orders, 200);
   await hold(10 * MINUTE);
   const waiting = (await deliveriesOf(pool, store.orders)).filter((delivery) => delivery.state === 'waiting');
-  expect(await dismiss(pool, store.workspaceId, waiting[0].id)).toBe(1);
+  expect(await dismiss(pool, store.workspaceId, waiting[0].id, waiting[0].version)).toBe(1);
   await comeBack();
   await run();
   expect(received.filter((text) => text.includes('is back'))).toEqual([
@@ -138,8 +138,8 @@ test('nor one that arrived after the hold and that she sent again', async () => 
   await comeBack();
   const late = await sendEvent(pool, store);
   await drain(pool, store.orders, 422);
-  const { id, tried_text } = await deliveryOf(pool, late, store.orders);
-  expect(await sendAgain(pool, store.workspaceId, id, tried_text)).toBe(1);
+  const { id, version } = await deliveryOf(pool, late, store.orders);
+  expect(await sendAgain(pool, store.workspaceId, id, version)).toBe(1);
   await drain(pool, store.orders, 200);
   await run();
   expect(received.filter((text) => text.includes('was on hold'))).toEqual([expect.stringContaining('All 3 events')]);
@@ -150,8 +150,8 @@ test('nor one it turned down before the hold and that she sent again after it', 
   await drain(pool, store.orders, 422);
   await hold(10 * MINUTE);
   await answer(pool, await claim(pool, store.orders), 200);
-  const { id, tried_text } = await deliveryOf(pool, old, store.orders);
-  expect(await sendAgain(pool, store.workspaceId, id, tried_text)).toBe(1);
+  const { id, version } = await deliveryOf(pool, old, store.orders);
+  expect(await sendAgain(pool, store.workspaceId, id, version)).toBe(1);
   await drain(pool, store.orders, 200);
   await run();
   expect(received.filter((text) => text.includes('is back'))).toEqual([expect.stringContaining('All 3 events')]);
@@ -199,7 +199,7 @@ test('what she sends again while the message waits still counts as one that wait
   await answer(pool, await claim(pool, store.orders), 422);
   const turnedDown = (await deliveriesOf(pool, store.orders)).find(({ state }) => state === 'needs_you');
   expect([first, ...rest].map(({ id }) => id)).toContain(turnedDown.id);
-  await sendAgain(pool, store.workspaceId, turnedDown.id, (await deliveryOf(pool, turnedDown.event_id, store.orders)).tried_text);
+  await sendAgain(pool, store.workspaceId, turnedDown.id, (await deliveryOf(pool, turnedDown.event_id, store.orders)).version);
   await drain(pool, store.orders, 200);
   await run();
   expect(received.filter((text) => text.includes('is back'))).toEqual([expect.stringContaining('All 3 events')]);
@@ -328,7 +328,7 @@ test('an hour of outage: overdue, that nothing is any more, and whom it touched'
 describe('when everything behind a hold was handled by her', () => {
   test('there is no summary, because the app never came back', async () => {
     await hold(10 * MINUTE);
-    for (const { id } of await deliveriesOf(pool, store.orders)) await dismiss(pool, store.workspaceId, id);
+    for (const { id, version } of await deliveriesOf(pool, store.orders)) await dismiss(pool, store.workspaceId, id, version);
     await pool.query(`update apps set last_result = 'accepted'`);
     await run();
     expect(received).toEqual([]);

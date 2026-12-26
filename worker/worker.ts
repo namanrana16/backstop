@@ -4,7 +4,7 @@ import { sweepAlerts } from '../lib/engine/alerts';
 import { appsWithWork, claim, finish, type Answer, type Claimed } from '../lib/engine/lane';
 import { PracticeMemory } from '../lib/engine/memory';
 import { dueMessages } from '../lib/engine/messages';
-import { MAX_STARTS_PER_SECOND, PRACTICE_CROWDED_BYTES } from '../lib/engine/policy';
+import { MAX_STARTS_PER_SECOND, PRACTICE_CROWDED_BYTES, PRACTICE_CROWDED_EVENTS } from '../lib/engine/policy';
 import { send } from '../lib/engine/send';
 
 const TICK_MS = 1_000;
@@ -192,8 +192,9 @@ export class Worker {
       this.lastHour = now;
       await this.pool.query(
         `delete from workspaces where practice and last_seen_at < now() - case
-           when (select practice_bytes from worker_status) > $1 then interval '24 hours' else interval '7 days' end`,
-        [PRACTICE_CROWDED_BYTES]);
+           when (select practice_bytes + practice_events * 4096 > $1 or practice_events > $2 from worker_status)
+             then interval '24 hours' else interval '7 days' end`,
+        [PRACTICE_CROWDED_BYTES, PRACTICE_CROWDED_EVENTS]);
     }
   }
 }

@@ -97,3 +97,27 @@ test('if the store can\'t be emptied, it fails and says where to do it, and why 
   assert.match(result.output, /could not be emptied \(500\).*\/w\/a{40}/);
   assert.match(result.output, /Stopped: POST .*reset answered 500: Broken/);
 });
+
+test('load fails when only some events were accepted, even if every accepted id is confirmed', async (t) => {
+  const seen = new Set();
+  const site = createServer((req, res) => {
+    const key = req.headers['idempotency-key'];
+    const repeat = seen.has(key);
+    req.resume();
+    if (key.endsWith('-1')) res.writeHead(429).end('{}');
+    else {
+      seen.add(key);
+      res.end(JSON.stringify({ id: key, repeat }));
+    }
+  });
+  await new Promise((ready) => site.listen(0, '127.0.0.1', ready));
+  t.after(() => site.close());
+  const address = `http://127.0.0.1:${site.address().port}`;
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./load.mjs', import.meta.url)), address, '--count', '2', '--at-once']);
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  const code = await new Promise((done) => child.on('close', done));
+  assert.equal(code, 1, output);
+  assert.match(output, /found: 1/);
+  assert.match(output, /missing or unconfirmed: 0/);
+});

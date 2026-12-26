@@ -14,7 +14,7 @@ import { useStore } from './Shell';
 
 /** Section 6 of the spec: customers Riya may need to write to. */
 export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: AppView[] }) {
-  const watched = apps.filter((app) => app.customersNotice).map((app) => app.name);
+  const watched = [...new Set([...apps.filter((app) => app.customersNotice).map((app) => app.name), ...followUp.people.map((person) => person.app)])];
   const { people, outstanding, late, unnamed } = followUp;
   const lateFor = [...new Set(people.filter((person) => person.state === 'accepted').map((person) => person.app))];
   return (
@@ -55,6 +55,7 @@ export function FollowUpList({ followUp, apps }: { followUp: FollowUp; apps: App
         {watched.length
           ? `Accepted means ${watched.join(' or ')} answered “OK” (a 2xx status). It doesn't prove the order was made. This covers events that reached Backstop, and we read customers only from Stripe payments and checkouts, and Shopify orders.`
           : 'None of your apps is marked as one your customers would notice, so nobody is listed here.'}
+        {people.length > 0 && ' We group by email. Without one we use the sender and order number, or list events separately. Check for duplicates before writing.'}
       </p>
     </section>
   );
@@ -129,7 +130,7 @@ function Line({ person }: { person: Person }) {
   return (
     <tr>
       <th scope="row">
-        <Link href={`/w/${token}/events?q=${encodeURIComponent(email ?? name ?? order ?? '')}`}>
+        <Link href={`/w/${token}/events?q=${encodeURIComponent((email ?? name ?? order ?? '').slice(0, 200).replace(/[\uD800-\uDBFF]$/, ''))}`}>
           {name ? <Name>{name}</Name> : email ? <Email address={email} /> : <>Order <bdi>{order}</bdi></>}
         </Link>
         {name && email && <span className="quiet small"><Email address={email} /></span>}

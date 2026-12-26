@@ -44,7 +44,7 @@ export const CUSTOMER_KEY = `case when e.customer_email is not null then lower(e
  * Outstanding ones stay whatever their age. Settled ones drop off after a week.
  */
 const LATE = `
-  select lower(e.customer_email) as email, e.customer_name as name,
+  select e.id as event_id, lower(e.customer_email) as email, e.customer_name as name,
          ${CUSTOMER_KEY} as key,
          e.order_ref, e.received_at,
          case when d.accepted_at is not null then 'accepted' else d.state end as state,
@@ -73,7 +73,7 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
               case when bool_or(state = 'needs_you') then 'needs_you'
                    when bool_or(state <> 'accepted') then 'trying' else 'accepted' end as state,
               coalesce(bool_or(tried) filter (where state <> 'accepted'), false) as tried,
-              count(*)::int as events, max(accepted_at) as accepted_at, max(received_at) as latest,
+              count(distinct event_id)::int as events, max(accepted_at) as accepted_at, max(received_at) as latest,
               -- The status and app of the event in the worst state.
               (array_agg(last_status order by state = 'needs_you' desc, state <> 'accepted' desc, received_at desc))[1] as status,
               (array_agg(app order by state = 'needs_you' desc, state <> 'accepted' desc, received_at desc))[1] as app
@@ -83,7 +83,7 @@ export async function followUp(db: Db, workspaceId: string, limit: number | null
               select * from people order by state <> 'accepted' desc, state = 'needs_you' desc, latest desc, key limit $2) p), '[]') as people,
             (select count(*) from people where state <> 'accepted')::int as outstanding,
             (select count(*) from people where state = 'accepted')::int as late,
-            (select count(*) from late where key is null)::int as unnamed`,
+            (select count(distinct event_id) from late where key is null)::int as unnamed`,
     [workspaceId, limit],
   );
   const { people, outstanding, late, unnamed } = rows[0]!;

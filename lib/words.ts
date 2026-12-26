@@ -28,3 +28,17 @@ export const milliseconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1
 
 /** After the number of another order by the same customer. */
 export const OTHER_ORDER = { needs_you: 'turned down', trying: 'still waiting', accepted: 'accepted late' } as const;
+
+/** A missing reply is ambiguous. It may have reached storage before the connection closed. */
+export function sampleReport({ sent, accepted, refused }: import('./practice/practice').SendReport): string {
+  const saved = accepted.length;
+  const unknown = refused['no answer'] ?? 0;
+  const rejected = sent - saved - unknown;
+  const result = sent === 1 && saved === 1 ? 'Sent. We saved it.' : `${saved} of ${sent} confirmed saved.`;
+  return [
+    result,
+    rejected > 0 && `${rejected} refused.`,
+    refused['429'] && 'Practice limit reached. Try another store or start over.',
+    unknown > 0 && `${unknown} without a reply. Check Events before sending again.`,
+  ].filter(Boolean).join(' ');
+}

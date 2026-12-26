@@ -13,7 +13,7 @@ import { buildSample, CUSTOMERS, randomSample, type Sample, type SampleKind } fr
 const OUTAGE_SECONDS = 20;
 const OUTAGE_EVENTS = 8;
 
-export const MODES: PracticeMode[] = ['working', 'failing', 'slow', 'turning_down', 'refusing'];
+export const MODES: PracticeMode[] = ['working', 'failing', 'slow', 'timeout', 'turning_down', 'refusing'];
 export const SAMPLES: SampleKind[] = ['payment', 'checkout', 'order', 'push', 'big_push'];
 
 export function requirePractice(workspace: Workspace) {
@@ -62,7 +62,8 @@ async function sendSample(senders: Record<SourceKind, Sender>, sample: Sample, p
       signal: AbortSignal.timeout(10_000),
     });
     const body = (await response.json()) as { id?: string };
-    return { status: response.status, id: body.id };
+    if (response.status !== 200) return { status: response.status };
+    return typeof body.id === 'string' ? { status: 200, id: body.id } : { status: 0 };
   } catch {
     return { status: 0 };
   }

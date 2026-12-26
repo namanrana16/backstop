@@ -1,5 +1,5 @@
 import { isId, readMatch, route } from '@/lib/api';
-import { database } from '@/lib/db';
+import { database, transaction } from '@/lib/db';
 import { countTurnedDown, listEvents, type EventFilter } from '@/lib/events';
 
 const STATES = ['open', 'needs_you', 'accepted', 'late', 'extra_failed', 'dismissed'];
@@ -13,10 +13,11 @@ export const GET = route(async ({ request, workspace }) => {
     before: isId(before) ? before : undefined,
     ...readMatch(Object.fromEntries(query)),
   };
-  const canSend = filter.app && filter.state === 'needs_you' && !filter.before;
-  const [page, turnedDown] = await Promise.all([
-    listEvents(database(), workspace.id, filter),
-    canSend ? countTurnedDown(database(), workspace.id, filter.app!, filter) : undefined,
-  ]);
-  return { ...page, turnedDown };
+  const appId = filter.app;
+  if (!appId || filter.state !== 'needs_you' || filter.before) return listEvents(database(), workspace.id, filter);
+  return transaction(database(), async (db) => {
+    const page = await listEvents(db, workspace.id, filter);
+    const turnedDown = await countTurnedDown(db, workspace.id, appId, filter);
+    return { ...page, turnedDown };
+  }, 'snapshot');
 });

@@ -1,20 +1,48 @@
 import { expect, test } from 'vitest';
+import { receive } from '@/lib/engine/receive';
 import { backfill, claim, finish, sendAgain, sendAllAgain } from '@/lib/engine/lane';
 import { sweepAlerts } from '@/lib/engine/alerts';
 import { readNow, findWorkspace } from '@/lib/now';
 import { describe } from '@/lib/sentence';
 import { createStore, elapse, useDatabase, type Store } from './helpers';
-import { answer, claimOne, deliveryOf, drain, reply, secondsAhead, sendEvent, sendEvents } from './engine-helpers';
+import { answer, claimOne, deliveryOf, drain, githubHeaders, reply, secondsAhead, sendEvent, sendEvents } from './engine-helpers';
 
 const pool = useDatabase();
 const now = async (s: Store) => readNow(pool, (await findWorkspace(pool, s.token))!);
+
+test('a good request before the alert sweep cannot erase a refusal', async () => {
+  const s = await createStore(pool);
+  const { token, secret } = s.sources.github;
+  const raw = Buffer.from('{}');
+  expect((await receive(pool, { token, raw, headers: new Headers() })).status).toBe(401);
+  expect((await receive(pool, { token, raw, headers: githubHeaders(secret!, raw) })).status).toBe(200);
+  await sweepAlerts(pool);
+  expect((await now(s)).refused?.[0]?.signatureAt).toBeTruthy();
+  await receive(pool, { token, raw, headers: new Headers({ 'content-encoding': 'gzip' }) });
+  expect((await now(s)).refused?.[0]?.compressedAt).toBeTruthy();
+  await elapse(pool, 86_401);
+  expect((await now(s)).refused).toEqual([]);
+});
+
+test('Now sends at most one batch per snapshot, oldest first', async () => {
+  const s = await createStore(pool);
+  await pool.query(`with e as (insert into events(workspace_id,source_id,dedupe_key,type,headers,body,size,received_at)
+    select $1,$2,g::text,'custom','{}','{}',2,now() - g * interval '1 minute' from generate_series(1,1001) g returning id)
+    insert into deliveries(event_id,app_id,state) select id,$3,'needs_you' from e`, [s.workspaceId, s.sources.custom.id, s.orders]);
+  const old = (await now(s)).apps[0]!.rejectionVersion;
+  const replay = () => sendAllAgain(pool, s.workspaceId, s.orders, old);
+  const results = await Promise.all([replay(), replay()]);
+  expect(results.sort()).toEqual([0, 1000]);
+  expect((await pool.query("select dedupe_key from events join deliveries d on d.event_id=events.id where state='needs_you'")).rows).toEqual([{ dedupe_key: '1' }]);
+  expect(await sendAllAgain(pool, s.workspaceId, s.orders, (await now(s)).apps[0]!.rejectionVersion)).toBe(1);
+});
 
 test('a hold on optional copies never marks prompt originals late', async () => {
   const s = await createStore(pool);
   await sendEvents(pool, s, 3);
   for (const { eventId } of await drain(pool, s.orders, 200)) {
     const d = await deliveryOf(pool, eventId, s.orders);
-    await sendAgain(pool, s.workspaceId, d.id, d.tried_text, true);
+    await sendAgain(pool, s.workspaceId, d.id, d.version, true);
   }
   await drain(pool, s.orders, 503);
   expect((await now(s)).apps[0]?.heldSince).toBeTruthy();
@@ -65,7 +93,7 @@ test('a failed extra copy never reopens a customer, alert or bulk action', async
   await pool.query("update events set customer_email='test@example.com' where id=$1", [event]);
   await drain(pool, s.orders, 200);
   const d = await deliveryOf(pool, event, s.orders);
-  await sendAgain(pool, s.workspaceId, d.id, d.tried_text, true);
+  await sendAgain(pool, s.workspaceId, d.id, d.version, true);
   await drain(pool, s.orders, 422);
   const v = await now(s);
   expect(v.alerts).toEqual([]);
@@ -84,7 +112,7 @@ test('one rejection is quoted with its own status after a different failure reco
   const mixed = await now(s);
   expect(mixed.alerts[0]?.status).toBeNull();
   const d = await deliveryOf(pool,b!.eventId,s.orders);
-  await sendAgain(pool,s.workspaceId,d.id,d.tried_text);
+  await sendAgain(pool,s.workspaceId,d.id,d.version);
   await drain(pool,s.orders,200);
   await sweepAlerts(pool);
   expect((await now(s)).alerts[0]).toMatchObject({status:422,said:'Invalid order',count:1});

@@ -134,7 +134,7 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
   if (stuck?.oldestOpen) {
     return {
       tone: 'needs_you',
-      text: `${stuck.name} hasn't taken ${count(overdue!.count, 'event')} for over ${duration(secondsBetween(stuck.oldestOpen, at))}.`,
+      text: `${count(overdue!.count, 'event')} ${overdue!.count === 1 ? 'is' : 'are'} overdue for ${stuck.name}. The oldest has waited ${duration(secondsBetween(stuck.oldestOpen, at))}.`,
       detail: `${stuck.open > overdue!.count ? `All ${count(stuck.open, 'event')} still on the way are` : stuck.open === 1 ? "It's" : "They're"} safe here and we keep trying. It needs a look.${moreOverdue.length ? ` ${count(moreOverdue.length, 'other app')} too.` : ''}`,
       alertId: overdue!.id,
       appId: stuck.id,
@@ -180,6 +180,15 @@ function mainStatus(view: NowView, clock: (iso: string) => string): Sentence {
       text: `${count(large.count, 'request')} to your ${large.about} address ${large.count === 1 ? 'was' : 'were'} over 4 MB, so we couldn't keep ${large.count === 1 ? 'it' : 'them'}.`,
       detail: whereLargeOnesAre(large.sender, large.about, large.count),
       alertId: large.id,
+    };
+  }
+
+  const refused = view.refused?.[0];
+  if (refused && !apps.some(app => app.open || app.heldSince)) {
+    return {
+      tone: 'needs_you',
+      text: 'Some requests were refused in the last 24 hours.',
+      detail: 'Check the sender’s delivery history. Requests that were refused were never saved.',
     };
   }
 

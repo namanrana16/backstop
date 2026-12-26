@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Button } from '@/components/Button';
 import { clock, request, requestText, retryOptions, useAction, useLive } from '@/components/live';
@@ -17,6 +17,11 @@ import styles from './event.module.css';
 import { PayloadPreview } from './PayloadPreview';
 
 export default function EventPage() {
+  return <Suspense><EventDetail /></Suspense>;
+}
+
+function EventDetail() {
+  const filters = useSearchParams().toString();
   const { id } = useParams<{ id: string }>();
   const { api, token } = useStore();
   const { data: event, error, refresh } = useLive<EventView>(`${api}/events/${id}`);
@@ -25,7 +30,7 @@ export default function EventPage() {
     if (title) document.title = `${title}, Backstop`;
   }, [title]);
 
-  const back = <Link href={`/w/${token}/events`}>All events</Link>;
+  const back = <Link href={`/w/${token}/events${filters ? `?${filters}` : ''}`}>{filters ? 'Back to results' : 'All events'}</Link>;
   if (error?.status === 404) {
     return (
       <div className={styles.page}>
@@ -88,7 +93,7 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
   const head = useRef<HTMLDivElement>(null);
   const resendDisabled = !now || paused;
   // A question is about what she saw. If the delivery moves on, it goes away.
-  const seen = `${delivery.state} ${delivery.lastTriedAt}`;
+  const seen = delivery.version;
   const [question, setQuestion] = useState<{ about: 'send' | 'dismiss'; seen: string } | null>(null);
   const asking = question?.seen === seen ? question.about : null;
   const openers = { send: useRef<HTMLButtonElement>(null), dismiss: useRef<HTMLButtonElement>(null) };
@@ -99,16 +104,16 @@ function Copy({ eventId, delivery, at, refresh }: { eventId: string; delivery: D
   };
   const send = useAction(async (confirmed: boolean) => {
     setQuestion(null);
-    const body = { lastTriedAt: delivery.lastTriedAt, ...(confirmed && { confirmDuplicate: true }) };
+    const body = { version: seen, ...(confirmed && { confirmDuplicate: true }) };
     const { sent } = await request<{ sent: number }>(`${api}/deliveries/${delivery.id}/send-again`, { method: 'POST', body });
     await refresh();
     if (!sent) throw new Error('This delivery changed. Check the latest try before sending again.');
   }, () => head.current);
   const dismiss = useAction(async () => {
     setQuestion(null);
-    const { dismissed } = await request<{ dismissed: number }>(`${api}/deliveries/${delivery.id}/dismiss`, { method: 'POST' });
+    const { dismissed } = await request<{ dismissed: number }>(`${api}/deliveries/${delivery.id}/dismiss`, { method: 'POST', body: { version: seen } });
     await refresh();
-    if (!dismissed) throw new Error('It is being sent right now, or it was settled. Check the latest try.');
+    if (!dismissed) throw new Error('This delivery changed. Check the latest try before marking it handled.');
   }, () => head.current);
   const tryNow = useAction(async () => {
     await request(`${api}/apps/${delivery.appId}/try-now`, { method: 'POST' });
@@ -223,7 +228,7 @@ function Timeline({ eventId, delivery }: { eventId: string; delivery: DeliveryVi
           <div>
             <p className={styles.result}>{outcome(attempt)}</p>
             <p className="small">{how(attempt)}</p>
-            {attempt.response && <code className={styles.response}>{attempt.response}</code>}
+            {attempt.response && <div><span className="quiet small">Response · up to 2 KB</span><code className={styles.response}>{attempt.response}</code></div>}
           </div>
         </li>
       ))}
@@ -281,7 +286,8 @@ function Payload({ event }: { event: EventView }) {
       {body !== undefined && (
         <>
           <div className={styles.tools}>
-            <Button onClick={copy.run}>{copied ? 'Copied' : 'Copy the original'}</Button>
+            <Button onClick={copy.run}>{copied ? 'Copied' : 'Copy as text'}</Button>
+            <a href={`${api}/events/${event.id}/body`} download={`${event.id}.bin`}>Download original</a>
             <label>
               <input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Wrap long lines
             </label>
