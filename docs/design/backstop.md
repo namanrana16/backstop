@@ -24,7 +24,7 @@ These rules take precedence over the older examples below.
 - Sending or dismissing one copy checks the state, generation and last try shown when the action began. A stale action changes nothing. Both bulk send buttons queue at most the oldest 1,000 rejections per press. The Now button invalidates its snapshot after each batch.
 - A matching signature clears the active setup problem. Now still lists recent refused requests for 24 hours, including unsupported compression. The list is not an alarm: a stranger can send one forged request, and nobody could clear a red headline about it. The sentence leads with a refusal only while that sender has had no good request since, as wrong signatures always did. A Custom idempotency key can only be reused with identical bytes. Different bytes return 409.
 - Practice content still has a 5 MiB store limit and a 50 MiB visitor limit. The shared budget reserves another 4 KiB per event for deliveries, attempts and indexes and admits at most 50,000 events. This is an estimate. Repeated attempts can outgrow it, so monitor actual database usage.
-- Only practice stores reveal signing secrets in Connect. Real app secrets are issued by the operator. Alert messages carry no workspace link, because it is the only key. They begin with "Backstop" and the workspace's name instead, so she knows which page to open. Remote database connections verify the hostname and certificate chain.
+- Only practice stores reveal signing secrets in Connect. Real app secrets are issued by the operator. Alert messages carry no workspace link, because it is the only key. They begin with "Backstop" and the workspace's name, and end with a link that opens the workspace only on a device that has opened it before (section 14, "The way back"). Remote database connections verify the hostname and certificate chain.
 - The slow practice app succeeds after eight seconds. Timeout mode waits beyond the worker deadline. Simulations report their individual intake results.
 
 ### Pass 2 rollout
@@ -647,6 +647,46 @@ An app's own secret is shown once, by the operator command that adds the app. Co
 
 **A link that got out can be replaced.** `new-link` swaps it in one step: from that moment the API answers 404 to the old one, and an open page says within seconds that the workspace is gone. Senders and apps notice nothing. It can't take back what was read before: events, and the Custom address, which needs no signature. Until 26 December 2026 the page also showed the apps' secrets. The command says so. Alerts don't carry the link.
 
+### The way back
+
+The link is the only key, and it isn't in the alerts. So there are three ways back to a workspace, and none of them is a second key.
+
+**A device remembers what it has opened.** Once a workspace's page has loaded, it asks `POST /api/w/:ws/remember`, once for each time the page is opened. The answer sets the cookie `backstop_opened`: the links of the workspaces opened on this device, the latest first. It is `HttpOnly`, `SameSite=Lax`, for the whole site, and `Secure` when the site's address is https. It lasts 180 days from the last time any workspace was opened here: outages are rare, and a memory of a month would be gone by the next one.
+
+- It has room for 8. The one just opened always gets in. For room, the practice store opened longest ago goes first. A real workspace goes only when all the others are real too.
+- Anything in it that isn't 40 characters from 0 to 9 and a to f, or no longer opens anything, is dropped when it is written.
+- Two pages opened in the same second may overwrite each other, and the later one wins. The other is remembered the next time it is opened.
+
+**The cookie opens nothing by itself.** The API never reads it, except to write it anew: whoever wants data still needs the link in the address. So another site can't use it to press a button here. When `new-link` replaces a link, every device that remembers the old one is shut out with it.
+
+**What it costs:** whoever uses the same browser finds the workspace on the front page. The browser's history already gives them the link, but this is easier to find. So the front page says how to forget it.
+
+**An alert ends with `<site>/open/<workspace id>`**, and so do the all-clear and the message after a hold. The id is not a secret and isn't accepted anywhere else, except in `remember`, to compare. The site has to be rolled out before the worker, or the first links lead nowhere for some minutes.
+
+| Who opens it | What happens |
+|---|---|
+| A device that remembers this workspace, and the link still works | It goes straight to the workspace, never cached. Only when the browser opens a page (`Sec-Fetch-Dest: document`, or none): a script that fetches the address gets the page below, and never reads the link |
+| Everybody else, also for an id that doesn't exist or isn't one | "Use your Backstop link once on this device. After that, alerts open your workspace straight away here. Never had a link? Ask a teammate who uses Backstop, or whoever runs it." One field for the link, and the button "Open". It names no workspace, and it is the same page for every id: whoever reads the channel learns nothing |
+| A device that remembers something, while the database can't be reached | "Backstop can't look this up right now. Try again in a moment." and the same field. Never that the link is wrong |
+
+She pastes the whole link, or only its last part. The page takes the 40 characters after `/w/`, or all of it if it is nothing but those 40, in capitals too. It asks `remember` with them and with the id from the address, and only a match is remembered. The field has no name, so that a form sent before the page's script runs carries nothing into an address.
+
+| Answer | What shows |
+|---|---|
+| It is that workspace | The workspace opens. From then on this device goes straight there |
+| It is another workspace (409) | "That link opens another workspace, not the one this alert is about." Nothing is opened or remembered: she would see "All quiet" on the wrong page |
+| 404 | "That link doesn't open anything. It may have been replaced, or part of it is missing. Ask whoever runs this Backstop for the current one." |
+| The field is empty | "Paste your Backstop link first." |
+| It is the link from an alert | "That is the link from an alert, which holds no key. Yours has /w/ in it. It was given to you when Backstop was set up." |
+| No such 40 characters | "That isn't a whole Backstop link. It ends in /w/ and 40 letters and digits." |
+| Anything else | What went wrong, as everywhere. What she pasted stays |
+
+An app such as Slack may open links in a browser of its own, which remembers for itself. There she does this once too. Under the field: "Lost it? Whoever runs this Backstop can look it up. Asked again on the same phone? Slack and other apps may open links in a browser of their own, which asks once too."
+
+**The front page offers what this device remembers.** Up to 3 that still exist, real workspaces before practice stores and then the latest first: "Go back to Riya's store", or "Go back to your practice store", with how many events are in it and when it was opened first, because every practice store has the same name. With several, the first is "your latest practice store" and the others are "an earlier practice store". The first is the filled button, and "Open a new practice store" becomes an outline. They lead to `/open/<id>`, so the page itself holds no key. Below: "Not your computer? Forget what was opened here". It asks first, since it takes away the way back: "Nothing is deleted, but the links are then the only way back in." Afterwards it says "Forgotten.", and the focus goes there. `POST /api/forget` removes the cookie, and like every button only from our own pages. If the database can't be reached, the list is left out and "Forget" stays.
+
+**Whoever runs Backstop can look a link up.** `list` with nothing after it lists the real ones: name, id, when it was made and when it was last open. Never a link. It isn't called `workspaces`, because `workspace` makes a new one. `link <workspace>` shows the current link of one, and changes nothing: a lost link is no reason to shut out the others who use it. `new-link` stays for one that got out. Every command takes a workspace's id where it takes the last part of its link, because otherwise whoever lost the link couldn't name the workspace. This opens nothing new: these commands run with the database's own password.
+
 ## 15. API and commands
 
 `:ws` is the workspace token. Every query filters by that workspace, whatever id is asked for.
@@ -664,6 +704,9 @@ An app's own secret is shown once, by the operator command that adds the app. Co
 | `POST /api/w/:ws/apps/:id/try-now` | Probe or due now. Does nothing before `resume_after`: the app asked us to wait (5.5) |
 | `POST /api/w/:ws/practice/send`, `/burst`, `/outage`, `/reset`; `PATCH .../practice/apps/:id` | Practice panel, practice workspaces only |
 | `POST /practice/app/:id`, `POST /practice/inbox/:ws` | The practice apps and inbox |
+| `POST /api/w/:ws/remember` | Remembers the workspace on this device (section 14). Body `{ id }` if it has to be that one, otherwise 409 |
+| `POST /api/forget` | Forgets all of them on this device |
+| `GET /open/:id` | Where alerts lead. Opens the workspace on a device that remembers it, and asks for the link on any other |
 | `GET /api/health` | For a monitor outside. 200 if the worker was heard from in the last 60 s, otherwise 503, also when the database can't be reached. Says nothing else: anyone can ask |
 
 The worker sends the alerts, so it can't report its own death. That is what `/api/health` is for. 60 s and not 20 as on the page, because a deploy may take that long and shouldn't wake anyone.
@@ -673,13 +716,16 @@ npm run operator -- workspace "Riya's store"
 npm run operator -- source <workspace> shopify "Shop" --secret ...
 npm run operator -- app <workspace> "Orders" https://... --customers-notice
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
+npm run operator -- list                                    # the workspaces: names and ids, never links
+npm run operator -- list <workspace>                        # its apps and senders
+npm run operator -- link <workspace>                        # the current link, for somebody who lost it
 npm run operator -- new-link <workspace>
 npm run operator -- backfill <workspace> <app>
 npm run operator -- remove-app <workspace> <app>            # says what would happen
 npm run operator -- remove-app <workspace> <app> --yes
 ```
 
-Each prints the address or secret it made. A new app gets events from then on, not old ones. Burst and outage run inside one Vercel function lasting up to 25 s.
+`<workspace>` is its id, or the last part of its link. Each prints the address or secret it made. A new app gets events from then on, not old ones. Burst and outage run inside one Vercel function lasting up to 25 s.
 
 ## 16. Tests
 
@@ -736,6 +782,8 @@ Vitest against a real Postgres in `TEST_DATABASE_URL`. Time and the app's answer
 49. After an outage and then 100 events turned down and sent again, the sentence is about the 100, then the outage, and counts the two apart. A single retry after an outage doesn't push the outage aside. The message says 100, also when they came one after another for 10 seconds.
 50. With under 240 MB in all practice stores one unseen for 6 days stays. With more, one unseen for 25 hours goes and one seen today stays. An operator's workspace always stays.
 51. `webhook-timestamp` is right when the worker's clock isn't.
+52. An alert's link goes straight to its workspace on a device that opened it before, and only there. It holds no key, and shows the same page for a workspace that exists and one that doesn't. After `new-link` a device that remembers is shut out. A remembered link never lets the API answer. Eight practice stores don't push out a real workspace.
+53. The front page offers what the device remembers and holds no key itself. Whoever runs Backstop can find a workspace whose link is lost, and show the link without breaking it.
 
 Tests empty their database, so they first check that it isn't the live one. On Supabase one database has a direct host and pooler hosts, with the project named in the host or in the user, so the project is compared and not the text of the address. Elsewhere the host and database name are compared and the port is ignored, because a pooler often has its own. An address that can't be read, a pooler address that names no project, one whose options overrule its host, or a remote one with no live address to compare it with, is refused too.
 
