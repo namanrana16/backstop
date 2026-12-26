@@ -122,7 +122,7 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
      returning al.*, w.token, w.name as workspace, w.practice, w.alert_url)
      select al.id, al.closed_at is not null as closing, al.kind,
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
-       al.token, al.workspace, al.practice, al.alert_url,
+       al.token, al.workspace, al.workspace_id, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
        (select kind from sources where id = al.source_id) as sender,
        ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest,
@@ -152,7 +152,7 @@ export async function dueMessages(pool: pg.Pool, publicUrl: string): Promise<(()
 }
 
 async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Promise<void> {
-  const problem = await post(addressOf(message, publicUrl), signed(message, alertMessage(message)));
+  const problem = await post(addressOf(message, publicUrl), signed(message, alertMessage(message), publicUrl));
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
   if (!problem) {
     await pool.query(

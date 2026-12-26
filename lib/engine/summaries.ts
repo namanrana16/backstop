@@ -29,7 +29,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
               max(closed_at) as closed_at, (array_agg(id order by closed_at desc))[1] as latest, array_agg(id) as ids
        from untold group by app_id
      ), due as (
-       select ended.*, a.name as about, w.token, w.name as workspace, w.practice, w.alert_url, waited.*, (
+       select ended.*, a.name as about, w.token, w.name as workspace, w.id as workspace_id, w.practice, w.alert_url, waited.*, (
          select count(*)::int from deliveries d where d.app_id = a.id and d.state in ('waiting', 'sending') and d.accepted_at is null
            and d.created_at > ended.closed_at and d.last_failed_at > coalesce(a.last_accepted_at, ended.closed_at)) as failing
        from ended
@@ -59,7 +59,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
 }
 
 export async function sendSummary(pool: pg.Pool, publicUrl: string, summary: Summary): Promise<void> {
-  const problem = await post(addressOf(summary, publicUrl), signed(summary, holdSummary(summary)));
+  const problem = await post(addressOf(summary, publicUrl), signed(summary, holdSummary(summary), publicUrl));
   if (problem) {
     await pool.query(`update alerts set send_error = $2, first_failed_at = coalesce(first_failed_at, now()) where id = $1`, [summary.latest, problem]);
     return;

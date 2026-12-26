@@ -22,10 +22,15 @@ export interface Recipient {
   practice: boolean;
   alert_url: string | null;
   workspace: string;
+  workspace_id: string;
 }
 
-/** Her link is the only key to the page, and a channel has many readers. So a message says where to look, and gives no link. */
-export const signed = ({ workspace }: Recipient, text: string) => `Backstop, ${workspace}: ${text}`;
+/**
+ * Her link is the only key to the page, and a channel has many readers. So this one holds no key: it opens the
+ * workspace only on a device that has opened it before.
+ */
+export const signed = ({ workspace, workspace_id }: Recipient, text: string, publicUrl: string) =>
+  `Backstop, ${workspace}: ${text} ${publicUrl}/open/${workspace_id}`;
 
 /** A practice store has its own inbox, on the Practice panel. */
 export const addressOf = ({ token, practice, alert_url }: Recipient, publicUrl: string) =>

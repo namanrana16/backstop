@@ -42,6 +42,13 @@ export async function storeOf(pool: pg.Pool, token: string): Promise<Store> {
   };
 }
 
+/** What a message says. Every one names the workspace before it and has one link after it, which holds no key. */
+export function inner(message: string): string {
+  const [, text] = /^Backstop, [^:]+: (.+) http:\/\/127\.0\.0\.1:\d+\/open\/[0-9a-f-]{36}$/s.exec(message) ?? [];
+  if (!text || /http|\/w\//.test(text)) throw new Error(`Not how a message is signed: ${message}`);
+  return text;
+}
+
 const TIMES: Record<string, string[]> = {};
 
 /**

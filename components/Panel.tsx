@@ -12,6 +12,7 @@ import { Button } from './Button';
 import { clock, request, retryOptions, useAction } from './live';
 import styles from './Panel.module.css';
 import { Question, useQuestion } from './Question';
+import { readAlert } from './links';
 import { useStore } from './Shell';
 
 type Tab = 'practice' | 'connect';
@@ -159,7 +160,7 @@ function Practice({ open, alerts }: { open: boolean; alerts: Ref<HTMLHeadingElem
           <ol className={styles.inbox}>
             {now.inbox.map((message) => (
               <li key={message.id}>
-                <span className="quiet small">{clock(message.receivedAt)}</span> {withoutLink(message.text)}
+                <span className="quiet small">{clock(message.receivedAt)}</span> <AlertText text={message.text} />
               </li>
             ))}
           </ol>
@@ -187,8 +188,11 @@ function Practice({ open, alerts }: { open: boolean; alerts: Ref<HTMLHeadingElem
   );
 }
 
-/** The link is for Slack. Here it would only lead to the page you're on. */
-const withoutLink = (text: string) => text.replace(/\s*https?:\/\/\S+\/w\/\S+$/, '');
+/** What Slack would show, with the address as words. */
+function AlertText({ text }: { text: string }) {
+  const { words, id } = readAlert(text);
+  return <>{words}{id && <> <a href={`/open/${id}`}>Open this store</a></>}</>;
+}
 
 const MODES: { mode: PracticeMode; label: string; next: string }[] = [
   { mode: 'working', label: 'Working', next: '' },

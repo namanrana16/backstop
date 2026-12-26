@@ -7,7 +7,7 @@ import { dueMessages } from '@/lib/engine/messages';
 import { receive } from '@/lib/engine/receive';
 import { findWorkspace, readNow } from '@/lib/now';
 import { alertsOf, answer, appRow, deliveriesOf, deliveryOf, drain, json, sendEvent, sendEvents, sendMessages, startHold, stripeHeaders, withTrigger } from './engine-helpers';
-import { createStore, elapse, useDatabase, type Store } from './helpers';
+import { createStore, elapse, useDatabase, type Store, inner } from './helpers';
 
 // Section 5.4 of the spec: a hold of 5 minutes or more is told once, when it is over.
 
@@ -17,7 +17,7 @@ let status = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  received.push(JSON.parse(body).text.replace(/^Backstop, [^:]+: /, ''));
+  received.push(inner(JSON.parse(body).text));
   response.writeHead(status).end();
 });
 let site = '';

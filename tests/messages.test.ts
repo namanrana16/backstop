@@ -7,7 +7,7 @@ import { claim, dismiss, dismissAll, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
 import { receive } from '@/lib/engine/receive';
 import { answer as answerClaims, drain, json, sendEvent, sendEvents, sendMessages, stripeHeaders } from './engine-helpers';
-import { createStore, elapse, useDatabase, type Store } from './helpers';
+import { createStore, elapse, useDatabase, type Store, inner } from './helpers';
 
 const pool = useDatabase();
 let received: string[] = [];
@@ -17,8 +17,7 @@ let answer = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  // Every message begins the same. One test below checks that.
-  received.push(JSON.parse(body).text.replace(/^Backstop, [^:]+: /, ''));
+  received.push(inner(JSON.parse(body).text));
   whole.push(JSON.parse(body).text);
   addresses.push(request.url!);
   response.writeHead(answer).end();
@@ -143,6 +142,7 @@ test('one message when an alert opens and one when it closes, without a workspac
   // Without the link she needs to know which page to open.
   expect(whole[0]).toMatch(/^Backstop, [^:]+: Orders app is answering 401/);
   expect(whole[0]).toContain((await pool.query('select name from workspaces')).rows[0].name);
+  expect(whole[0]).toMatch(new RegExp(`/open/${store.workspaceId}$`));
   expect(whole[0]).not.toContain(store.token);
   await close();
   await run();

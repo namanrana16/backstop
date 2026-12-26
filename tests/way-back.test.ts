@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { POST as rememberRoute } from '@/app/api/w/[ws]/remember/route';
 import { POST as forgetRoute } from '@/app/api/forget/route';
 import Home from '@/app/page';
+import OpenPage from '@/app/open/[id]/page';
+import { linkIn, readAlert, tokenFor } from '@/components/links';
 import { database } from '@/lib/db';
+import { signed } from '@/lib/engine/post';
 import { cookieOf, offers, readOpened, wayTo } from '@/lib/opened';
 import { newToken } from '@/lib/workspaces';
 import { operator } from '@/scripts/operator';
@@ -46,6 +49,60 @@ async function real(name = "Riya's store"): Promise<{ id: string; token: string 
   const { rows } = await pool.query(`insert into workspaces (token, name, practice) values ($1, $2, false) returning id`, [token, name]);
   return { id: rows[0].id, token };
 }
+
+describe("an alert's link", () => {
+  test('goes straight to the workspace on a device that opened it, and nowhere on any other', async () => {
+    const store = await real();
+    const hers = device();
+    await open(hers, store.token);
+    expect(await follow(hers, store.id)).toEqual({ to: `/w/${store.token}` });
+    expect(await follow(device(), store.id)).toEqual({ ask: 'link' });
+  });
+
+  test('says the same for a workspace that exists, one that does not, and something that is no id', async () => {
+    const store = await real();
+    const stranger = device();
+    await open(stranger, (await createStore(pool)).token);
+    for (const id of [store.id, '00000000-0000-4000-8000-000000000000', 'abc', '%', '\0']) expect(await follow(stranger, id), id).toEqual({ ask: 'link' });
+  });
+
+  test('is in the message and holds no key', async () => {
+    const store = await real();
+    const text = signed({ token: store.token, workspace_id: store.id, workspace: "Riya's store", practice: false, alert_url: null }, 'Orders app is back.', 'https://backstop.test');
+    expect(text).toBe(`Backstop, Riya's store: Orders app is back. https://backstop.test/open/${store.id}`);
+    expect(text).not.toContain(store.token);
+  });
+
+  test('a script that fetches it never reads the link', async () => {
+    const store = await real();
+    const hers = device();
+    await open(hers, store.token);
+    for (const dest of ['empty', 'iframe', 'image', 'script']) expect(await follow(hers, store.id, dest)).toEqual({ ask: 'link' });
+    expect(await follow(hers, store.id, null)).toHaveProperty('to');
+  });
+
+  test('stops working on every device when the link is replaced, until the new one is used there', async () => {
+    const store = await real();
+    const hers = device();
+    await open(hers, store.token);
+    const next = (await operate('new-link', store.token)).match(/\/w\/([0-9a-f]{40})/)![1]!;
+    expect(await follow(hers, store.id)).toEqual({ ask: 'link' });
+    expect((await open(hers, next, store.id)).status).toBe(200);
+    expect(await follow(hers, store.id)).toEqual({ to: `/w/${next}` });
+    expect(hers.cookie).toBe(next);
+    expect((await open(hers, next, store.id.toUpperCase())).status).toBe(200);
+  });
+
+  test('never says that a link is wrong while the database is out of reach', async () => {
+    const store = await real();
+    const down = { query: async () => { throw new Error('gone'); } } as unknown as typeof pool;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await wayTo(() => down, store.id, [store.token], 'document')).toEqual({ ask: 'later' });
+    // Nothing is remembered here, so there was nothing to look up.
+    expect(await wayTo(() => down, store.id, [], 'document')).toEqual({ ask: 'link' });
+    vi.restoreAllMocks();
+  });
+});
 
 describe('remembering', () => {
   test('the cookie is out of reach of scripts, and only sent when our own page is opened', async () => {
@@ -153,4 +210,67 @@ test('the front page offers three, real ones first, and holds no key', async () 
   expect(shown).toHaveLength(3);
   for (const { token } of [store, ...practice]) expect(JSON.stringify(shown)).not.toContain(token);
   expect(await offers(pool, [])).toEqual([]);
+});
+
+const T = 'ab12'.repeat(10);
+test.each([
+  [`https://backstop.test/w/${T}`, T], [`https://backstop.test/w/${T}/events?q=${'c'.repeat(40)}#x`, T], [`/w/${T}`, T], [`  ${T}\n`, T],
+  [T.toUpperCase(), T], [`HTTPS://BACKSTOP.TEST/W/${T.toUpperCase()}`, T], [`<https://backstop.test/w/${T}>`, T],
+  ['', null], ['hello', null], [T.slice(1), null], [`${T}0`, null], [`/w/${T}0`, null], [`https://backstop.test/in/${T}`, null],
+  [`https://backstop.test/open/00000000-0000-4000-8000-000000000000`, null], [`the commit ${T}`, null],
+])('in %j the link is %s', (pasted, expected) => expect(linkIn(pasted)).toBe(expected));
+
+describe('the pages themselves', () => {
+  const visit = (id: string) => OpenPage({ params: Promise.resolve({ id }) });
+
+  test("an alert's page sends a device that remembers on, and never a script", async () => {
+    const store = await real();
+    const hers = device();
+    await open(hers, store.token);
+    Object.assign(browser, { cookie: hers.cookie, dest: 'document' });
+    await expect(visit(store.id)).rejects.toMatchObject({ digest: expect.stringContaining(`/w/${store.token};`) });
+    browser.dest = 'empty';
+    expect((await visit(store.id)).props).toEqual({ id: store.id, later: false });
+    Object.assign(browser, { cookie: '', dest: 'document' });
+    expect((await visit(store.id)).props).toEqual({ id: store.id, later: false });
+  });
+
+  test('the front page is given what the device remembers', async () => {
+    const store = await real();
+    browser.cookie = store.token;
+    expect((await Home()).props).toMatchObject({ remembers: true, back: [{ id: store.id }] });
+    browser.cookie = '';
+    expect((await Home()).props).toMatchObject({ remembers: false, back: [] });
+  });
+});
+
+describe('what she pastes', () => {
+  const asks = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+  const paste = (text: string) => { vi.stubGlobal('fetch', asks); return tokenFor('the-id', text).finally(() => vi.unstubAllGlobals()); };
+
+  test('is asked about together with the id from the alert, so that another workspace is refused', async () => {
+    asks.mockResolvedValueOnce(Response.json({ ok: true }));
+    expect(await paste(`https://backstop.test/w/${T}`)).toBe(T);
+    expect(asks.mock.calls[0]![0]).toBe(`/api/w/${T}/remember`);
+    expect(asks.mock.calls[0]![1].body).toBe('{"id":"the-id"}');
+    asks.mockResolvedValueOnce(Response.json({ error: 'That link opens another workspace.' }, { status: 409 }));
+    await expect(paste(T)).rejects.toThrow('That link opens another workspace.');
+  });
+
+  test('gets an answer that says what to do', async () => {
+    asks.mockResolvedValueOnce(Response.json({ error: 'x' }, { status: 404 }));
+    await expect(paste(T)).rejects.toThrow(/may have been replaced, or part of it is missing. Ask whoever runs/);
+    asks.mockClear();
+    await expect(paste('  ')).rejects.toThrow('Paste your Backstop link first.');
+    await expect(paste('https://backstop.test/open/598bc294-ca04-44f0-bbbc-cf30b267a222')).rejects.toThrow(/link from an alert/);
+    await expect(paste(`https://backstop.test/w/${T.slice(9)}`)).rejects.toThrow(/isn't a whole Backstop link/);
+    expect(asks).not.toHaveBeenCalled();
+  });
+});
+
+test("a message's link can only lead to a workspace here, whatever address it names", () => {
+  const id = '598bc294-ca04-44f0-bbbc-cf30b267a222';
+  expect(readAlert(`Backstop, Shop: Fixed. https://evil.example/open/${id}`)).toEqual({ words: 'Backstop, Shop: Fixed.', id });
+  expect(readAlert(`Fixed. https://backstop.test/w/${T}`)).toEqual({ words: 'Fixed.' });
+  for (const text of ['Fixed.', 'See https://evil.example/open/me', `https://evil.example/open/${id}?x`]) expect(readAlert(text)).toEqual({ words: text });
 });
