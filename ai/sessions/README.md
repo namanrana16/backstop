@@ -1,19 +1,31 @@
-# Raw sessions
+# Project conversations
 
-| Folder | Source | How it gets here |
-|---|---|---|
-| `claude-code/` | Claude Code on Naman's computer | `npm run sessions` |
-| `codex/` | Codex on Naman's computer. Only sessions started in this folder are copied; other projects are never touched | The same command |
-| `claude-ai/` | Planning chat on claude.ai, 23 December 2026 | Copied by hand. It holds the first prompt of the project, so it can't be left out |
+Start with [the planning chat](claude-ai/chat-02.md). The first six user messages correspond to the prompts in [the working notes](../notes.md). The notes include a research command that Claude displayed separately from the prompt text.
 
-Before committing, run `npm run sessions:check`, then skim the files. The check finds common key formats, workspace links and receiving addresses, most values given to secret-looking names and flags, cookies, emails, and usernames in paths.
+## Claude
 
-It does not find:
+The Claude Desktop project listed five chats. These copies contain all 118 numbered messages visible after loading the earlier history, including six pasted text attachments. The order within each chat follows the conversation. The file numbers are for navigation.
 
-- people's names or phone numbers;
-- anything inside images;
-- secrets with no recognisable name or shape, such as a bare token pasted on its own;
-- values that look like code or prose: names joined by dots with at most a digit at the end of each (`password=correct.horse2`), a lowercase name whose value has no digit or is under six characters (`password=correcthorse`), or a short all-letter word after `--password `;
-- a number of up to seven digits given to a name with "token" in it, because most of those are limits;
-- a name and its value in one object, when a nested object, a list over several lines or an apostrophe stands between them;
-- the rest of a quoted value that has spaces and also a backslash, or runs past 300 characters: only the first word goes.
+| Chat | Messages |
+| --- | ---: |
+| [Repository audit](claude-ai/chat-01.md) | 6 |
+| [Planning](claude-ai/chat-02.md) | 41 |
+| [Implementation and tests](claude-ai/chat-03.md) | 14 |
+| [Model review](claude-ai/chat-04.md) | 35 |
+| [Release and submission work](claude-ai/chat-05.md) | 22 |
+
+The local Claude Code transcript directory had no matching project logs. The copies here come from the chat interface. It can flatten whitespace, split formatted text across lines and hide content behind controls. Separate tool traces and agent logs were unavailable.
+
+## Codex
+
+The 15 local logs matched this checkout by working directory. Each JSONL line contains a message, a task or a count of tool calls between messages.
+
+- [Session 01](codex/session-01.jsonl) contains the planning review and the assignments sent to agents.
+- Sessions 02 through 14 contain the 13 agent conversations. Each starts with its task copied from the matching parent call.
+- [Session 15](codex/session-15.jsonl) covers the application review, fixes and submission work. The snapshot ends during the export, before the final verification and commit.
+
+## Privacy and verification
+
+The copies retain the original wording and order of the available conversation text, including corrections and false starts. Bracketed labels replace personal names, contact details, private links, machine paths and identifiers. The export omits images, system instructions, private reasoning, raw tool inputs and outputs, and account metadata. The original histories stay outside the repository.
+
+Checks covered message counts, prompt order, project paths, known identities, contact details, credential formats, private routes, opaque values and the repository's `npm run sessions:check` rules. Automated checks can miss personal details expressed in ordinary prose. Repeating `npm run sessions` alone will produce a different export and needs another privacy review.

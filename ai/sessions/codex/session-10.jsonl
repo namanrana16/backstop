@@ -1,0 +1,16 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll read the QA findings and trace how the panel handles polling, worker status, and keyboard input before making changes."}
+{"role":"tools","counts":{"exec":3}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":8}}
+{"role":"assistant","text":"I reproduced the Windows test failure. The scanner counted seven files from this checkout alongside the two fixtures. I also confirmed that SWR stops interval refresh after an error, so the shared polling code needs an explicit retry policy."}
+{"role":"tools","counts":{"exec":8}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"assistant","text":"All 25 session-script tests pass. The new polling and lane tests also pass, including 429 delays and paused workers. I’m updating the Practice controls so arrow keys can keep changing the selection while an earlier save is in flight."}
+{"role":"tools","counts":{"exec":4}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":4}}
+{"role":"assistant","text":"Implemented shared [polling retries]([local path]), [queued lane status and disabled actions]([local path]), [serialized Practice mode updates]([local path]), and [isolated Windows fixtures]([local path]). Failed extra copies link to their own Events filter.\n\nAll 10 focused tests and 25 script tests passed. TypeScript still reports pending integration work in Now, the event detail page and sentence tests. Now should pass `paused={sentence.tone === 'paused'}` to `AppCopies`. Browser verification remains with the parent agent."}
+{"role":"assistant","text":"I’ll check the installed Next.js guidance, then update Practice so pending saves survive closing the panel and review the event detail controls."}
+{"role":"tools","counts":{"exec":6}}
+{"role":"assistant","text":"Moved pending Practice saves into the workspace shell so closing and reopening the panel preserves the latest selection. Connect now requires an app before showing addresses. Event details disable all resend buttons while the worker is paused, including open confirmations. Payload requests now share HTTP error handling and retry rules.\n\nI left tests and the build to the parent agent as requested."}

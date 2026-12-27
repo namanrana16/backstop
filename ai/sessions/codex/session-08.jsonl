@@ -1,0 +1,10 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll try the outage and recovery flows as a first-time visitor, then check the same tasks on mobile and with a keyboard."}
+{"role":"tools","counts":{"exec":17}}
+{"role":"assistant","text":"The outage put eight events on hold for four customers. I could read all four names and order numbers at 375 pixels. I’ll check that the recovery summary accounts for those same customers."}
+{"role":"tools","counts":{"exec":12}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":4}}
+{"role":"assistant","text":"The payment history confirms two 422 rejections followed by a 200 after I restored Orders and retried. I also found a premature recovery message while the customer was still waiting."}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"The outage recovered automatically in 21 seconds. Eight events arrived late for [name], [name], [name], and [name]. All four were marked accepted. I recovered payment #1740 by switching Orders to Working and retrying. Its history showed 422 → 422 → 200, with one Analytics delivery.\n\nI found three issues at 375px and 1280px using keyboard and pointer controls.\n\n- Retrying while Orders still rejected payments sent [developer] a premature all-clear. The customer remained outstanding for another 21 seconds.\n- During the successful retry, “Also needs you” briefly told me to resend **0 events**.\n- Three quick Down presses moved focus to 422 but left 503 selected until I pressed Space.\n\nNo blockers. Acceptance confirms a successful app response, not order fulfillment."}

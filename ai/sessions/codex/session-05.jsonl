@@ -1,0 +1,4 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll check the proposed changes against the requirements and flag up to two risks with minimal fixes."}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"1. **P6/T3** — “429 blocks all” would stall healthy apps if applied globally. Scope `Retry-After` to the affected destination and test that the other app still receives the event immediately.\n2. **P3/P5/T2** — A prolonged 5xx outage raises an alert, but retries are limited to `needs_you`. [developer] could fix the app and still have no way to restart delivery. Give her a “Retry now” action for one or all outstanding deliveries that wakes the worker, respects `Retry-After`, and skips active leases."}
