@@ -1,8 +1,5 @@
 # How AI was used
 
-| File | What it is |
-|---|---|
-| `sessions/` | Raw sessions, secrets and personal data removed, otherwise untouched |
-| `PROMPTS.md` | Naman's own notes on the moments that mattered |
-| `notes.md` | Rough notes made during the work |
-| `paxel-report.pdf` | Paxel's report on this project (added at the end) |
+- [PROMPTS.md](PROMPTS.md) covers the decisions, prompt excerpts, tools and why I skipped Paxel.
+- [notes.md](notes.md) preserves the working notes, including earlier ideas and dead ends.
+- [sessions/README.md](sessions/README.md) describes the session sources and the limits of the redaction checks.

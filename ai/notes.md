@@ -76,7 +76,16 @@ Site on Vercel, database on Supabase, worker on Railway, all in Singapore. Naman
 - First deploy failed: the database address had been saved empty. The worker said so in one line.
 - **Not checked live:** 100 at exactly the same moment, a phone, a real Stripe, Shopify or GitHub account.
 
-## Still needed from you
+## 26 December: the second pass and the way back
+
+- Claude shipped alerts without a link and presented it as a fair price. It had missed that losing the link meant losing the store. Naman questioned the trade-off, which led to the safe "Open this store" link.
+- Astra's second pass would have cut the live site off from its database: it checked the certificate without Supabase's authority. A cold review caught it before release. See `docs/design/reviews/16-pass-2.md`.
+- Searching with "Needs you" chosen said "No event matches" about an event that existed and was accepted. A tester agent found it, not the tests. See `docs/design/reviews/15-last-gaps.md`.
+- An idle worker was using about 3 GB of Supabase's 5 GB a month. It now uses about 0.7 GB. Found after Naman asked for tests that spare the free plans.
+
+## Earlier open questions
+
+Both items below were answered in [PROMPTS.md](PROMPTS.md). The original notes follow.
 
 - A decision you made **against** the AI's suggestion. A strong candidate: you didn't accept Claude's plan and brought in a second model to challenge it. Write why in your own words. A decision about the product itself would be stronger still.
 - A prompt that failed and how you rewrote it. None yet.
