@@ -130,7 +130,7 @@ After slices 5 and 8, run `goldfish-user` against the live address with the goal
 - It was built in one claude.ai session on the evening of 23 December, not in Claude Code over four days. So that chat is the main session to submit, and `npm run sessions` will not find it.
 - Then GPT Astra reviewed the running product, found faults in it and fixed them; Claude checked that work and fixed what it found in turn. See [review 06](design/reviews/06-functional-qa.md) and `ai/notes.md`.
 - It has been live since 24 December, 03:30. What was checked there, and what wasn't, is at the end of `ai/notes.md`.
-- You haven't read the code yet, and you will be asked to change it live. Reading it is now the most important job. Start with `lib/engine/policy.ts`, then `lane.ts`, then `receive.ts`.
+- Reading it is now the most important job. Start with `lib/engine/policy.ts`, then `lane.ts`, then `receive.ts`.
 
 ## 8. What is left
 
