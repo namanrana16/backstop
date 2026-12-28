@@ -1,0 +1,11 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll read the project guidance and QA findings first, then write tests for quota handling and the operator commands before changing the implementation."}
+{"role":"tools","counts":{"exec":5}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"assistant","text":"The receiver currently checks limits before saving, so simultaneous requests can all see the same free space. I’ll test the last available slot, incoming body size, repeats at capacity, and whether reset or deletion returns the space."}
+{"role":"tools","counts":{"exec":5}}
+{"role":"assistant","text":"Quota reservations now happen in the same transaction as the event and its deliveries. I’ve also removed the worker’s periodic recount, which could overwrite a reservation. I’ll finish the operator commands and check how they handle wrong workspace IDs and unsigned sources."}
+{"role":"tools","counts":{"exec":2}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":5}}
+{"role":"assistant","text":"Implemented atomic practice quotas, repeat acknowledgments at capacity, and space release on reset or deletion. Added operator commands for listing IDs, changing app URLs, rotating source secrets, and backfilling unrouted events.\n\nAdded regression tests and migration `003_capacity.sql`. `git diff --check` passed. Database tests and integration with `lane.ts` remain with the parent agent."}

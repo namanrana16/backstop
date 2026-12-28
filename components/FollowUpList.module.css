@@ -32,6 +32,8 @@
   width: 100%;
   margin-top: 1rem;
   border-collapse: collapse;
+  /* Else one address of 200 letters makes the whole page wider than the screen. */
+  table-layout: fixed;
   border-top: 2px solid var(--ink);
   background: var(--white);
 }

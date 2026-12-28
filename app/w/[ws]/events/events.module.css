@@ -121,6 +121,11 @@
 
 .table {
   width: 100%;
+  container-type: inline-size;
+}
+
+.table[data-many] {
+  --many-apps: yes;
 }
 
 .list,
@@ -233,7 +238,7 @@
   border-top: 2px solid var(--ink);
 }
 
-@container (max-width: 56rem) {
+@container (max-width: 56rem) or style(--many-apps: yes) {
   .row.names {
     display: none;
   }

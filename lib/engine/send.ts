@@ -13,7 +13,7 @@ export async function send(claimed: Claimed, publicUrl: string): Promise<Answer>
   try {
     const response = await fetch(claimed.url ?? `${publicUrl}/practice/app/${claimed.appId}`, {
       method: 'POST',
-      headers: requestHeaders(claimed, new Date()),
+      headers: requestHeaders(claimed),
       body: new Uint8Array(claimed.body),
       redirect: 'manual',
       signal,
@@ -40,9 +40,9 @@ const PASSED_ON: Record<SourceKind, string[]> = {
   custom: [],
 };
 
-/** Signed afresh for every try, in the Standard Webhooks format. */
-export function requestHeaders(claimed: Claimed, now: Date): Record<string, string> {
-  const timestamp = Math.floor(now.getTime() / 1000);
+/** Signed afresh for every try, in the Standard Webhooks format. An app refuses a time that is 5 minutes off, so it isn't this machine's. */
+export function requestHeaders(claimed: Claimed): Record<string, string> {
+  const timestamp = Math.floor(claimed.startedAt.getTime() / 1000);
   const passedOn = PASSED_ON[claimed.sourceKind].filter((name) => claimed.headers[name]).map((name) => [name, plain(claimed.headers[name]!)]);
   return {
     ...Object.fromEntries(passedOn),

@@ -1,8 +1,8 @@
 import type pg from 'pg';
 import { alertMessage } from '../sentence';
 import type { AlertKind } from '../types';
-import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES } from './policy';
-import { addressOf, post, type Recipient } from './post';
+import { MESSAGE_TRIED_FOR_SECONDS, OVERDUE_SECONDS, REPEAT_AFTER_SECONDS, REPEAT_WHEN_TIMES, TURNED_DOWN_SETTLES_SECONDS } from './policy';
+import { addressOf, post, signed, type Recipient } from './post';
 import { sendSummary, takeSummaries } from './summaries';
 
 // Sends the messages about alerts. Kept apart from the lanes, so a broken message address
@@ -33,10 +33,14 @@ export const exhausted = `al.first_failed_at <= now() - ${seconds(MESSAGE_TRIED_
 const sameAs = (other: string) => `${other}.kind = al.kind and ${other}.id <> al.id
     and ${other}.app_id is not distinct from al.app_id and ${other}.source_id is not distinct from al.source_id`;
 
-/** She heard of the last one within the hour, and no all-clear since. After an all-clear a relapse is news. */
+/**
+ * She heard of the last one within the hour, and no all-clear since. After an all-clear a relapse is news.
+ * So it is after she dealt with what was turned down: only she can close that alert, and its all-clear may still wait.
+ */
 export const coolingDown = `al.open_sent_at is null and exists (
   select 1 from alerts earlier where ${sameAs('earlier')}
-    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)} and earlier.close_sent_at is null)`;
+    and earlier.open_sent_at > now() - ${seconds(REPEAT_AFTER_SECONDS)} and earlier.close_sent_at is null
+    and not (al.kind = 'turned_down' and earlier.closed_at is not null))`;
 
 // Read a status only when every remaining rejection has the same cause.
 export const rejectionSummary = `left join lateral (
@@ -56,7 +60,8 @@ export const alertCount = `(case al.kind
 end)::int`;
 
 // An open alert has something to say: for the first time, again after a failure, or because it got much worse.
-const opening = `(al.open_sent_at is null and al.first_failed_at is null)
+const opening = `(al.open_sent_at is null and al.first_failed_at is null
+    and (al.kind <> 'turned_down' or al.opened_at <= now() - ${seconds(TURNED_DOWN_SETTLES_SECONDS)}))
   or al.first_failed_at > now() - ${seconds(MESSAGE_TRIED_FOR_SECONDS)}
   or (${alertCount} >= ${REPEAT_WHEN_TIMES} * coalesce(al.told_count, 1)
     and greatest(al.open_sent_at, al.first_failed_at + ${seconds(MESSAGE_TRIED_FOR_SECONDS)}) <= now() - ${seconds(REPEAT_AFTER_SECONDS)})`;
@@ -114,10 +119,10 @@ async function takeDue(pool: pg.Pool): Promise<Pending[]> {
      update alerts al set next_send_at = now() + interval '1 minute'
      from due, workspaces w
      where al.id = due.id and w.id = al.workspace_id and al.next_send_at <= now()
-     returning al.*, w.token, w.practice, w.alert_url)
+     returning al.*, w.token, w.name as workspace, w.practice, w.alert_url)
      select al.id, al.closed_at is not null as closing, al.kind,
        case when al.kind = 'turned_down' then rejected.status else al.last_status end as last_status,
-       al.token, al.practice, al.alert_url,
+       al.token, al.workspace, al.workspace_id, al.practice, al.alert_url,
        coalesce((select name from apps where id = al.app_id), (select name from sources where id = al.source_id)) as about,
        (select kind from sources where id = al.source_id) as sender,
        ${alertCount} as count, coalesce(rejected.total, 0) as rejected, (select last_status from apps where id = al.app_id) as latest,
@@ -147,7 +152,7 @@ export async function dueMessages(pool: pg.Pool, publicUrl: string): Promise<(()
 }
 
 async function sendOne(pool: pg.Pool, publicUrl: string, message: Pending): Promise<void> {
-  const problem = await post(addressOf(message, publicUrl), `${alertMessage(message)} ${publicUrl}/w/${message.token}`);
+  const problem = await post(addressOf(message, publicUrl), signed(message, alertMessage(message), publicUrl));
   const sent = message.closing ? 'close_sent_at' : 'open_sent_at';
   if (!problem) {
     await pool.query(

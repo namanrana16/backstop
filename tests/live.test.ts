@@ -55,3 +55,13 @@ test.each([
   vi.advanceTimersByTime(1);
   expect(retry).toHaveBeenCalledWith(options);
 });
+
+test('an interrupted write is never a success and does not automatically run again', async () => {
+  const post = vi.fn(async (_path: string, init: RequestInit) => {
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    return new Response('');
+  });
+  vi.stubGlobal('fetch', post);
+  await expect(request('/send', { method: 'POST' })).rejects.toThrow(/Refresh/);
+  expect(post).toHaveBeenCalledOnce();
+});

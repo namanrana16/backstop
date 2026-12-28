@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../db';
-import { matchValues, TURNED_DOWN, type EventMatch } from '../events';
+import { DELIVERY_VERSION, matchValues, TURNED_DOWN, type EventMatch } from '../events';
 import type { AttemptKind, DeliveryState, Result, SourceKind } from '../types';
 import { clean } from '../sources/signature';
 import { closeAppAlert, openAppAlert } from './alerts';
@@ -24,6 +24,8 @@ export interface Claimed {
   appId: string;
   number: number;
   kind: AttemptKind;
+  /** By the database's clock. */
+  startedAt: Date;
   /** Null for a practice app, which lives inside this site. */
   url: string | null;
   signingSecret: string;
@@ -145,7 +147,7 @@ export function finish(pool: pg.Pool, claimed: Claimed, answer: Answer): Promise
 }
 
 /** Puts one settled delivery back in line. Returns 0 if someone, or an earlier press, got there first. */
-export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string, lastTriedAt: string | null, confirmDuplicate = false): Promise<number> {
+export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string, version: string, confirmDuplicate = false): Promise<number> {
   return transaction(pool, async (db) => {
     const { rows } = await db.query<{ app_id: string }>(
       `select d.app_id from deliveries d join apps a on a.id = d.app_id where d.id = $1 and a.workspace_id = $2`,
@@ -153,8 +155,8 @@ export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string
     );
     if (!rows[0]) return 0;
     return requeue(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'accepted', 'dismissed')
-      and last_tried_at::text is not distinct from $3 and (accepted_at is null or $4)`, [
-      deliveryId, lastTriedAt, confirmDuplicate,
+      and ${DELIVERY_VERSION} = $3 and (accepted_at is null or $4)`, [
+      deliveryId, version, confirmDuplicate,
     ]);
   });
 }
@@ -163,8 +165,14 @@ export function sendAgain(pool: pg.Pool, workspaceId: string, deliveryId: string
 export function sendAllAgain(pool: pg.Pool, workspaceId: string, appId: string, version: string): Promise<number> {
   return transaction(pool, async (db) => {
     if (!(await belongsTo(db, appId, workspaceId))) return 0;
-    return requeue(db, appId, `state = 'needs_you' and accepted_at is null
-      and exists (select 1 from apps where id = $1 and rejection_version::text = $2)`, [version]);
+    const sent = await requeue(db, appId, `id = any(array(
+      select d.id from deliveries d join events e on e.id = d.event_id
+      where d.app_id = $1 and d.state = 'needs_you' and d.accepted_at is null
+        and exists (select 1 from apps where id = $1 and rejection_version::text = $2)
+      order by e.received_at, e.id limit ${RESEND_AT_ONCE}))`, [version]);
+    // A repeated click must not take the next page of the same snapshot.
+    if (sent) await db.query('update apps set rejection_version = rejection_version + 1 where id = $1', [appId]);
+    return sent;
   });
 }
 
@@ -184,13 +192,13 @@ export function sendTheseAgain(pool: pg.Pool, workspaceId: string, appId: string
 }
 
 /** "I've handled this", for one event that needs her or is waiting. Returns 0 if it is being sent or is settled. */
-export function dismiss(pool: pg.Pool, workspaceId: string, deliveryId: string): Promise<number> {
+export function dismiss(pool: pg.Pool, workspaceId: string, deliveryId: string, version: string): Promise<number> {
   return transaction(pool, async (db) => {
     const { rows } = await db.query<{ app_id: string }>(
       `select d.app_id from deliveries d join apps a on a.id = d.app_id where d.id = $1 and a.workspace_id = $2`,
       [deliveryId, workspaceId],
     );
-    return rows[0] ? drop(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'waiting')`, [deliveryId]) : 0;
+    return rows[0] ? drop(db, rows[0].app_id, `id = $2 and state in ('needs_you', 'waiting') and ${DELIVERY_VERSION} = $3`, [deliveryId, version]) : 0;
   });
 }
 
@@ -268,8 +276,9 @@ export function tryNow(pool: pg.Pool, workspaceId: string, appId: string): Promi
       await setNextProbe(db, appId, 0);
       return 1;
     }
+    // A retry she brings forward is one she caused. A practice store counts those.
     const { rowCount } = await db.query(
-      `update deliveries set next_try_at = now() where app_id = $1 and state = 'waiting' and next_try_at > now()`, [appId]);
+      `update deliveries set next_try_at = now(), next_kind = case next_kind when 'retry' then 'resend' else next_kind end where app_id = $1 and state = 'waiting' and next_try_at > now()`, [appId]);
     return rowCount ?? 0;
   });
 }
@@ -284,7 +293,7 @@ export function emptyStore(pool: pg.Pool, workspaceId: string): Promise<void> {
       await db.query(`delete from ${table} where workspace_id = $1`, [workspaceId]);
     }
     await db.query(
-      `update sources set last_good_at = null, bad_signatures = 0, bad_signature_at = null, too_large = 0, too_large_at = null
+      `update sources set last_good_at = null, bad_signatures = 0, bad_signature_at = null, compressed_at = null, too_large = 0, too_large_at = null
        where workspace_id = $1`, [workspaceId]);
     await db.query(
       `update apps set practice_mode = 'working', practice_until = null, held_at = null, next_probe_at = null, failures_in_a_row = 0,
@@ -360,9 +369,9 @@ async function startAttempts(db: pg.PoolClient, chosen: Chosen[], probing: boole
        insert into attempts (delivery_id, number, kind)
        select c.id, 1 + coalesce((select max(number) from attempts a where a.delivery_id = c.id), 0), c.kind
        from unnest($1::uuid[], $2::text[]) as c (id, kind)
-       returning id, delivery_id, number, kind
+       returning id, delivery_id, number, kind, started_at
      )
-     select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, d.generation, d.event_id as "eventId",
+     select t.id as "attemptId", t.delivery_id as "deliveryId", t.number, t.kind, t.started_at as "startedAt", d.generation, d.event_id as "eventId",
             a.id as "appId", a.url, a.signing_secret as "signingSecret", s.kind as "sourceKind", e.type, e.body, e.headers
      from started t join deliveries d on d.id = t.delivery_id join apps a on a.id = d.app_id
        join events e on e.id = d.event_id join sources s on s.id = e.source_id

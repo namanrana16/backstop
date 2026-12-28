@@ -1,8 +1,8 @@
 import type pg from 'pg';
-import { CUSTOMER_KEY } from '../followup';
+import { CUSTOMER_KEY, waitedThrough } from '../followup';
 import { holdSummary, type EndedHold } from '../sentence';
 import { HOLD_IS_NEWS_SECONDS, HOLD_SETTLES_SECONDS, HOLD_WORTH_TELLING_SECONDS, MESSAGE_TRIED_FOR_SECONDS, REPEAT_AFTER_SECONDS } from './policy';
-import { addressOf, post, type Recipient } from './post';
+import { addressOf, post, signed, type Recipient } from './post';
 
 // Section 5.4 of the spec: a hold of 5 minutes or more is told once, when it is over.
 // Holds are alerts of kind "held". `close_sent_at` says that one was told.
@@ -29,7 +29,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
               max(closed_at) as closed_at, (array_agg(id order by closed_at desc))[1] as latest, array_agg(id) as ids
        from untold group by app_id
      ), due as (
-       select ended.*, a.name as about, w.token, w.practice, w.alert_url, waited.*, (
+       select ended.*, a.name as about, w.token, w.name as workspace, w.id as workspace_id, w.practice, w.alert_url, waited.*, (
          select count(*)::int from deliveries d where d.app_id = a.id and d.state in ('waiting', 'sending') and d.accepted_at is null
            and d.created_at > ended.closed_at and d.last_failed_at > coalesce(a.last_accepted_at, ended.closed_at)) as failing
        from ended
@@ -44,12 +44,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
                 case when a.customers_notice then count(distinct ${CUSTOMER_KEY})::int else 0 end as customers
          from deliveries d join events e on e.id = d.event_id
          where d.app_id = a.id and d.state <> 'dismissed' and exists (
-           -- In line before that hold ended, and not settled before it began. If she has sent it again since, it is in
-           -- line from then on, so then its tries say whether it was settled.
-           select from untold hold where hold.app_id = a.id
-             and (d.queued_at < hold.closed_at or (d.generation > 0 and d.created_at < hold.closed_at and not exists (
-               select from attempts t where t.delivery_id = d.id and t.result in ('accepted', 'turned_down') and t.finished_at < hold.opened_at)))
-             and coalesce(d.accepted_at, case when d.state = 'needs_you' then d.last_failed_at end, 'infinity') >= hold.opened_at)
+           select from untold hold where hold.app_id = a.id and ${waitedThrough('hold')})
        ) waited
        where a.held_at is null and a.last_result <> 'refusing'
          and (w.practice or w.alert_url is not null)
@@ -64,7 +59,7 @@ export async function takeSummaries(pool: pg.Pool): Promise<Summary[]> {
 }
 
 export async function sendSummary(pool: pg.Pool, publicUrl: string, summary: Summary): Promise<void> {
-  const problem = await post(addressOf(summary, publicUrl), `${holdSummary(summary)} ${publicUrl}/w/${summary.token}`);
+  const problem = await post(addressOf(summary, publicUrl), signed(summary, holdSummary(summary), publicUrl));
   if (problem) {
     await pool.query(`update alerts set send_error = $2, first_failed_at = coalesce(first_failed_at, now()) where id = $1`, [summary.latest, problem]);
     return;

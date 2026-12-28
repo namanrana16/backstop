@@ -1,0 +1,14 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll trace ingestion, job claims, retries, and recovery against P1–P6 and the backstop design, then report any reproducible issues with file and line references."}
+{"role":"tools","counts":{"exec":6}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":2}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"assistant","text":"I found two recovery cases the current tests miss. A second bulk resend can repeat a fast rejection, and a shorter 429 response can cut an earlier wait short. I’m also checking whether the alert still matches the remaining events after a partial recovery."}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"assistant","text":"Static review identified four priority fixes.\n\n- `lib/engine/lane.ts:149–152` allows a repeated bulk resend to queue fast rejections again. Bind the action to the original batch.\n- `lib/engine/lane.ts:303–311` lets a shorter concurrent 429 override a longer wait. Keep the latest deadline.\n- `lib/engine/lane.ts:102–105` lets a late acceptance cancel a newer manual resend. Track resend generations.\n- `lib/engine/receive.ts:67–75,137–140` checks quotas outside the save transaction. Concurrent requests can exceed both limits. Reserve capacity atomically for new events.\n\nI also reported stale alert causes, misleading all-clear messages, worker pacing across turns, and missing operator recovery commands. I made no changes and ran no tests."}

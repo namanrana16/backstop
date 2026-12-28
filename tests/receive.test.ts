@@ -218,11 +218,13 @@ describe('repeats', () => {
     expect(await count(pool, 'deliveries')).toBe(4);
   });
 
-  test('a Custom Idempotency-Key marks a repeat even if the body differs', async () => {
+  test('a conflicting Custom key cannot silently replace or discard a different body', async () => {
     const store = await createStore(pool);
     const key = () => new Headers({ 'idempotency-key': 'k1' });
     await post(store, 'custom', json({ a: 1 }), key());
-    expect((await post(store, 'custom', json({ a: 2 }), key())).body.repeat).toBe(true);
+    expect((await post(store, 'custom', json({ a: 2 }), key())).status).toBe(409);
+    expect((await post(store, 'custom', json({ a: 1 }), key())).body.repeat).toBe(true);
+    expect((await eventRows())[0].repeat_count).toBe(1);
     expect(await count(pool, 'events')).toBe(1);
   });
 
@@ -374,28 +376,37 @@ describe('limits', () => {
     const headers = new Headers({ 'idempotency-key': 'last' });
     const cost = '{}'.length + '{"idempotency-key": "last"}'.length + 'last'.length + 'custom'.length;
     await pool.query('update workspaces set used_events = 4999, used_bytes = $1', [PRACTICE_BYTES - cost]);
-    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), $1)', [ALL_PRACTICE_BYTES - cost]);
+    await pool.query('insert into worker_status (seen_at, practice_bytes) values (now(), $1)', [ALL_PRACTICE_BYTES - cost - 4096]);
     expect((await post(store, 'custom', json({ n: 1 }), headers)).status).toBe(429);
     const first = await post(store, 'custom', json({}), headers);
     expect(first).toMatchObject({ status: 200, body: { repeat: false } });
-    expect(await post(store, 'custom', json({ n: 2 }), headers))
+    expect(await post(store, 'custom', json({}), headers))
       .toEqual({ status: 200, body: { id: first.body.id, repeat: true } });
     expect((await eventRows()).map((e) => e.repeat_count)).toEqual([1]);
-    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES);
+    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES - 4096);
   });
 
   test('two stores cannot both spend the last bytes, even without a worker', async () => {
     const stores = [await createStore(pool), await createStore(pool)];
-    await pool.query('insert into worker_status (practice_bytes) values ($1)', [ALL_PRACTICE_BYTES - 2 * EMPTY + 1]);
+    await pool.query('insert into worker_status (practice_bytes) values ($1)', [ALL_PRACTICE_BYTES - 2 * (EMPTY + 4096) + 1]);
     const results = await Promise.all(stores.map(custom));
     expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
     const rejected = stores[results.findIndex((r) => r.status === 429)]!;
     expect((await sourceRow(rejected, 'custom')).last_good_at).toBeNull();
     expect((await pool.query('select used_events, used_bytes::int from workspaces where id = $1', [rejected.workspaceId])).rows[0])
       .toEqual({ used_events: 0, used_bytes: 0 });
-    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES - EMPTY + 1);
+    expect((await usage()).practice_bytes).toBe(ALL_PRACTICE_BYTES - EMPTY - 8192 + 1);
     expect(await count(pool, 'events')).toBe(1);
     expect(await count(pool, 'deliveries')).toBe(2);
+  });
+
+  test('the global event ceiling includes tiny events, and reset releases reservations', async () => {
+    const store = await createStore(pool);
+    await pool.query('insert into worker_status (practice_events) values (49999)');
+    expect((await custom(store)).status).toBe(200);
+    expect((await custom(store)).status).toBe(429);
+    await emptyStore(pool, store.workspaceId);
+    expect((await custom(store)).status).toBe(200);
   });
 
   test('reset and expiry return only the space held by that store', async () => {

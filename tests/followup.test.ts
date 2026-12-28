@@ -157,6 +157,14 @@ test('the copied list is never cut short', async () => {
   expect((await followUp(pool, store.workspaceId)).people).toHaveLength(100);
   const response = await copyList(new Request(`http://backstop.test/?tz=Asia/Kolkata`), { params: Promise.resolve({ ws: store.token }) });
   expect((await response.json()).text.split('\n')).toHaveLength(5100);
+
+  // Over the export limit, return a problem rather than a partial list someone could rely on.
+  await pool.query(`with e as (insert into events (workspace_id, source_id, dedupe_key, type, headers, body, size, customer_email)
+      select $1, $2, n::text, 'payment_intent.succeeded', '{}', '{}', 2, n || '@example.com' from generate_series(5101, 10001) n returning id)
+    insert into deliveries (event_id, app_id, state) select id, $3, 'needs_you' from e`, [store.workspaceId, store.sources.stripe.id, store.orders]);
+  const tooBig = await copyList(new Request('http://backstop.test/'), { params: Promise.resolve({ ws: store.token }) });
+  expect(tooBig.status).toBe(413);
+  expect((await tooBig.json()).error).toMatch(/too large/);
 });
 
 test('the route writes times in the zone it is given', async () => {
@@ -242,8 +250,10 @@ test('a customer without an email is listed by what we do know, and nothing is m
 
 test('delayed events without a customer are counted, not hidden', async () => {
   const store = await createStore(pool);
+  await pool.query('update apps set customers_notice = true');
   await arrive(store, 'push');
   await answer(store.orders, 503);
+  await answer(store.analytics, 503);
   expect(await followUp(pool, store.workspaceId)).toMatchObject({ people: [], unnamed: 1 });
 });
 
@@ -262,7 +272,7 @@ test('the copied text has late customers too, with the time their event was acce
   const lines = (timeZone?: string) => asText([{ ...person, name: 'Kavya Shah', state: 'needs_you' }, late], timeZone).split('\n');
   expect(lines('Asia/Kolkata')).toEqual([
     'Kavya Shah\ta@example.com\t#1, #2\tturned down, 422',
-    'Mira Rao\ta@example.com\t#1, #2\taccepted late, 24 Dec 2026, 02:34',
+    'Mira Rao\ta@example.com\t#1, #2\taccepted late, 24 Dec 2026, 02:34 GMT+5:30',
   ]);
   // With no time zone, or one we don't know, say which one it is.
   expect(lines()[1]).toContain('23 Dec 2026, 21:04 UTC');

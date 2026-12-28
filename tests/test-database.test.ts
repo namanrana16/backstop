@@ -1,7 +1,36 @@
+import { X509Certificate } from 'node:crypto';
 import { inspect } from 'node:util';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { connectionOptions } from '@/lib/connection.mjs';
 import { testDatabaseUrl } from './test-database';
+
+test('remote TLS verifies the server even if the URL tries to supply its own SSL options', () => {
+  const options = connectionOptions('postgres://db.example.com/test?sslmode=disable&ssl=false');
+  expect(options.ssl).toMatchObject({ rejectUnauthorized: true });
+  expect(options.connectionString).not.toContain('ssl');
+  expect(connectionOptions('postgres://localhost/test?host=db.example.com').ssl).toMatchObject({ rejectUnauthorized: true });
+});
+
+test('a configured database CA supports escaped line breaks without disabling checks', () => {
+  vi.stubEnv('DATABASE_CA_CERT', 'first\\nsecond');
+  try {
+    expect(connectionOptions('postgres://db.example.com/test').ssl).toEqual({ ca: 'first\nsecond', rejectUnauthorized: true });
+    expect(connectionOptions('postgres://localhost/test').ssl).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("Supabase's own authority is trusted for Supabase's addresses and no others, and its certificates are whole", () => {
+  const ca = (url: string) => (connectionOptions(url).ssl as { ca?: string; rejectUnauthorized: boolean });
+  for (const url of [DIRECT, SESSION_POOLER, TRANSACTION_POOLER]) {
+    expect(ca(url).rejectUnauthorized).toBe(true);
+    const roots = ca(url).ca!.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g)!.map((pem) => new X509Certificate(pem));
+    expect(roots.map(({ ca, fingerprint256 }) => [ca, fingerprint256.slice(0, 11)])).toEqual([[true, '80:70:25:AD'], [true, '5F:9B:77:95']]);
+    for (const root of roots) expect(root.verify(root.publicKey)).toBe(true);
+  }
+  for (const host of ['db.example.com', 'pooler.supabase.com.example.com', 'notsupabase.com']) expect(ca(`postgres://me:made-up@${host}/shop`).ca).toBeUndefined();
+});
 
 // Every address here is made up. The project names are not real ones.
 const DIRECT = 'postgresql://postgres:made-up@db.liveliveliveliveliv.supabase.co:5432/postgres';

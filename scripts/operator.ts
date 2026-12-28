@@ -2,6 +2,7 @@
 // For whoever runs Backstop: sets up a real workspace, its senders and its apps.
 // Only here can someone point our server at an address, so visitors never can.
 import { parseArgs } from 'node:util';
+import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import type pg from 'pg';
 import { isId } from '../lib/api';
@@ -16,14 +17,16 @@ npm run operator -- workspace "Riya's store"
 npm run operator -- app <workspace> "Orders app" https://... [--customers-notice]
 npm run operator -- source <workspace> stripe|shopify|github|custom "Name" --secret <the sender's signing secret>
 npm run operator -- alerts <workspace> https://hooks.slack.com/...
-npm run operator -- list <workspace>
+npm run operator -- list                     the workspaces, without their links
+npm run operator -- list <workspace>         its apps and senders
+npm run operator -- link <workspace>         its link, for somebody who lost it
 npm run operator -- app-url <workspace> <app-id> https://...
 npm run operator -- source-secret <workspace> <source-id> --secret <new-secret>
 npm run operator -- backfill <workspace> <app-id>
 npm run operator -- new-link <workspace>
 npm run operator -- remove-app <workspace> <app-id> [--yes]
 
-<workspace> is the last part of its address, after /w/.`;
+<workspace> is its id, or the last part of its address, after /w/.`;
 
 const KINDS: SourceKind[] = ['stripe', 'shopify', 'github', 'custom'];
 const COLOURS = ['canary', 'pink', 'sky', 'white'];
@@ -34,13 +37,21 @@ class Mistake extends Error {}
 function httpsAddress(text = ''): string {
   const url = URL.parse(text);
   if (url?.protocol !== 'https:') throw new Mistake('The address must start with https://');
+  // A guard against operator mistakes. Private networks still need to be blocked at egress.
+  const host = url.hostname.replace(/\.$/, '');
+  if (url.username || url.password || !host.includes('.') || isIP(host) ||
+      /\.(localhost|local|internal)$/.test(host) || host === URL.parse(site)?.hostname.replace(/\.$/, '')) {
+    throw new Mistake('Use a public HTTPS hostname outside Backstop, without embedded credentials.');
+  }
   return url.href;
 }
 
-async function findWorkspace(db: pg.Pool, token = ''): Promise<string> {
-  const { rows } = await db.query<{ id: string }>(`select id from workspaces where token = $1 and not practice`, [token]);
+/** By its id too: whoever lost the link has nothing else to name it by. */
+async function findWorkspace(db: pg.Pool, name = ''): Promise<{ id: string; token: string }> {
+  const { rows } = await db.query<{ id: string; token: string }>(
+    `select id, token from workspaces where (token = $1 or id::text = lower($1)) and not practice`, [name]);
   if (!rows[0]) throw new Mistake('There is no such workspace. Practice stores can’t be changed from here.');
-  return rows[0].id;
+  return rows[0];
 }
 
 async function addWorkspace(db: pg.Pool, name = "Riya's store") {
@@ -59,11 +70,11 @@ This command won't show it again. Keep it like a password.
 
 The old one stopped working just now. Nothing else changed, so whoever had it may still know:
 - your events up to now, with the customers in them
-- your apps' signing secrets
+- your apps' signing secrets, if they opened it before 27 December 2026
 - the receiving addresses. The one for Custom events needs no signature
 
-Alerts carry the new address from now on. If the old one got out through the channel they go to, send them
-somewhere else with the alerts command, using the new link, and then run new-link once more.`;
+Every device has to be given the new address once. Until then the links in alerts only ask for it there.
+Messages sent before 27 December 2026 may hold the old address: remove them from shared channels.`;
 }
 
 async function addSource(db: pg.Pool, workspaceId: string, kind: string, name: string | undefined, secret: string | undefined) {
@@ -96,6 +107,14 @@ async function addApp(db: pg.Pool, workspaceId: string, name: string | undefined
 async function setAlerts(db: pg.Pool, workspaceId: string, address: string | undefined) {
   await db.query(`update workspaces set alert_url = $2 where id = $1`, [workspaceId, httpsAddress(address)]);
   return 'Messages go there when something needs you, and when it no longer does.';
+}
+
+/** Never the links: this is what scrolls by on a screen that others can see. */
+async function listWorkspaces(db: pg.Pool) {
+  const { rows } = await db.query<{ id: string; name: string; made: string; seen: string }>(
+    `select id, name, to_char(created_at at time zone 'utc', 'YYYY-MM-DD') as made, to_char(last_seen_at at time zone 'utc', 'YYYY-MM-DD') as seen
+     from workspaces where not practice order by name, created_at`);
+  return rows.map(({ id, name, made, seen }) => `${id}  ${name}  made ${made}, last open ${seen}`).join('\n') || 'No workspaces yet.';
 }
 
 async function list(db: pg.Pool, workspaceId: string) {
@@ -147,14 +166,16 @@ export async function operator(db: pg.Pool, args: string[]): Promise<string> {
   });
   const [command, first, second, third] = positionals;
   if (command === 'workspace') return addWorkspace(db, first);
+  if (command === 'list' && !first) return listWorkspaces(db);
   if (!first) throw new Mistake(HELP);
-  const workspaceId = await findWorkspace(db, first);
+  const { id: workspaceId, token } = await findWorkspace(db, first);
   switch (command) {
     case 'source': return addSource(db, workspaceId, second ?? '', third, values.secret);
     case 'app': return addApp(db, workspaceId, second, third, values['customers-notice']);
     case 'alerts': return setAlerts(db, workspaceId, second);
     case 'list': return list(db, workspaceId);
-    case 'new-link': return newLink(db, workspaceId, first);
+    case 'new-link': return newLink(db, workspaceId, token);
+    case 'link': return `${site}/w/${token}\nAnyone with this address can see everything in it. Give it to that person only, not to a channel.`;
     case 'app-url':
     case 'source-secret':
     case 'remove-app':

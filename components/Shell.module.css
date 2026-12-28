@@ -67,6 +67,9 @@
 }
 
 .stale {
+  position: sticky;
+  z-index: 1;
+  top: 0.5rem;
   margin-bottom: 1.25rem;
   padding: 0.625rem 0.875rem;
   border: 1px solid var(--waiting);
@@ -103,5 +106,9 @@
 @media (max-width: 63.99rem) {
   .withPanel .main {
     padding-bottom: 60vh;
+  }
+
+  .withPanel .main :focus {
+    scroll-margin-bottom: 56vh;
   }
 }

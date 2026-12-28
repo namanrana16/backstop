@@ -1,21 +1,24 @@
+import { DELIVERY_VERSION } from '@/lib/events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { closeAppAlert, openAppAlert, sweepAlerts } from '@/lib/engine/alerts';
-import { claim, dismiss, sendAllAgain } from '@/lib/engine/lane';
+import { claim, dismiss, dismissAll, sendAllAgain } from '@/lib/engine/lane';
 import { readNow, findWorkspace } from '@/lib/now';
 import { receive } from '@/lib/engine/receive';
 import { answer as answerClaims, drain, json, sendEvent, sendEvents, sendMessages, stripeHeaders } from './engine-helpers';
-import { createStore, elapse, useDatabase, type Store } from './helpers';
+import { createStore, elapse, useDatabase, type Store, inner } from './helpers';
 
 const pool = useDatabase();
 let received: string[] = [];
+let whole: string[] = [];
 let addresses: string[] = [];
 let answer = 200;
 const slack = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  received.push(JSON.parse(body).text);
+  received.push(inner(JSON.parse(body).text));
+  whole.push(JSON.parse(body).text);
   addresses.push(request.url!);
   response.writeHead(answer).end();
 });
@@ -30,6 +33,7 @@ afterAll(() => slack.close());
 let store: Store;
 beforeEach(async () => {
   received = [];
+  whole = [];
   addresses = [];
   answer = 200;
   store = await createStore(pool);
@@ -46,14 +50,17 @@ const close = async () => {
 const run = () => sendMessages(pool, site);
 const answerAll = async (status: number) => answerClaims(pool, await claim(pool, store.orders), status);
 const HOUR = 3600;
+/** After this the message about events turned down has waited for the rest. */
+const SETTLED = 15;
 const dashboard = async () => readNow(pool, (await findWorkspace(pool, store.token))!);
 
 test('a queued retry and another 422 never send an all-clear, acceptance sends one', async () => {
   await sendEvent(pool, store);
   await drain(pool, store.orders, 422);
+  await elapse(pool, SETTLED);
   await run();
-  for (const [version, status] of [['1', 422], ['2', 200]] as const) {
-    await sendAllAgain(pool, store.workspaceId, store.orders, version);
+  for (const status of [422, 200]) {
+    await sendAllAgain(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectionVersion);
     await run();
     expect(received).toHaveLength(1);
     await drain(pool, store.orders, status);
@@ -64,28 +71,79 @@ test('a queued retry and another 422 never send an all-clear, acceptance sends o
   expect(received[1]).toContain('Nothing');
 });
 
-test('a new rejection holds back an earlier resolution through the cooldown', async () => {
-  await sendEvent(pool, store);
-  await drain(pool, store.orders, 422);
-  await run();
-  await sendAllAgain(pool, store.workspaceId, store.orders, '1');
-  await drain(pool, store.orders, 200);
-  await sendEvent(pool, store);
-  await drain(pool, store.orders, 422);
-  await run();
-  expect((await dashboard()).alerts[0]?.message).toBe('cooldown');
-  expect(received).toHaveLength(1);
-  await sendAllAgain(pool, store.workspaceId, store.orders, '2');
-  await drain(pool, store.orders, 200);
-  await run();
-  expect(received).toHaveLength(2);
+describe('an event turned down after she dealt with the earlier ones', () => {
+  const turnedDown = async () => {
+    await sendEvent(pool, store);
+    await drain(pool, store.orders, 422);
+    await elapse(pool, SETTLED);
+    await run();
+  };
+  const sentAgain = async () => {
+    await sendAllAgain(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectionVersion);
+    await drain(pool, store.orders, 200);
+  };
+  const handled = async () => {
+    expect(await dismissAll(pool, store.workspaceId, store.orders, (await dashboard()).apps[0]!.rejectedAsOf!)).toBe(1);
+  };
+
+  // The first all-clear has gone out, so the second one waits its hour. That silence must not hide the third event.
+  test.each([['handled it', handled], ['sent it again', sentAgain]])('is told, also when she %s and that all-clear still waits', async (_, deal) => {
+    await turnedDown();
+    await sentAgain();
+    await run();
+    expect(received).toHaveLength(2);
+    await turnedDown();
+    await deal();
+    await run();
+    expect(received).toHaveLength(3);
+    await turnedDown();
+    expect(received).toHaveLength(4);
+    expect(received[3]).toMatch(/^Orders app turned down 1 event with 422/);
+    expect((await dashboard()).alerts[0]?.message).toBe('sent');
+  });
+
+  test('takes the place of an all-clear that had not gone out', async () => {
+    await turnedDown();
+    await sentAgain();
+    await turnedDown();
+    expect(received).toEqual([expect.stringContaining('turned down 1 event'), expect.stringContaining('turned down 1 event')]);
+    await sentAgain();
+    await run();
+    await run();
+    expect(received).toHaveLength(3);
+    expect(received[2]).toMatch(/^Nothing that Orders app turned down is left/);
+  });
+
+  test('waits while the earlier ones still need her', async () => {
+    await turnedDown();
+    await turnedDown();
+    expect(received).toHaveLength(1);
+  });
 });
 
-test('one message when an alert opens and one when it closes, with a link', async () => {
+test('the message about events turned down waits 15 seconds for the rest, so its number is right', async () => {
+  for (const [n, wait] of [[2, 7], [5, 7], [3, 1]] as const) {
+    await sendEvents(pool, store, n);
+    await drain(pool, store.orders, 422);
+    await run();
+    expect(received).toEqual([]);
+    expect((await dashboard()).alerts[0]?.message).toBe('sending');
+    await elapse(pool, wait);
+  }
+  await run();
+  expect(received).toEqual([expect.stringMatching(/^Orders app turned down 10 events with 422/)]);
+});
+
+test('one message when an alert opens and one when it closes, without a workspace link', async () => {
   await open();
   await run();
   await run();
-  expect(received).toEqual([expect.stringMatching(/^Orders app is answering 401 Unauthorized\..*\/w\/[0-9a-f]+$/)]);
+  expect(received).toEqual([expect.stringMatching(/^Orders app is answering 401 Unauthorized\./)]);
+  // Without the link she needs to know which page to open.
+  expect(whole[0]).toMatch(/^Backstop, [^:]+: Orders app is answering 401/);
+  expect(whole[0]).toContain((await pool.query('select name from workspaces')).rows[0].name);
+  expect(whole[0]).toMatch(new RegExp(`/open/${store.workspaceId}$`));
+  expect(whole[0]).not.toContain(store.token);
   await close();
   await run();
   await run();
@@ -169,8 +227,8 @@ describe('an all-clear that is waiting its hour', () => {
   test('does not go out after she dismisses what an app that refuses again was waiting for', async () => {
     await waiting();
     await refuse(2);
-    const { rows } = await pool.query(`select id from deliveries where app_id = $1`, [store.orders]);
-    for (const { id } of rows) expect(await dismiss(pool, store.workspaceId, id)).toBe(1);
+    const { rows } = await pool.query(`select id, ${DELIVERY_VERSION} as version from deliveries where app_id = $1`, [store.orders]);
+    for (const { id, version } of rows) expect(await dismiss(pool, store.workspaceId, id, version)).toBe(1);
     await elapse(pool, HOUR + 60);
     await run();
     expect(wellMessages()).toEqual([]);
@@ -305,6 +363,7 @@ test('a failed message is tried again each minute, and given up after an hour', 
 const turnDown = async (n: number) => {
   await sendEvents(pool, store, n);
   await drain(pool, store.orders, 422);
+  await elapse(pool, SETTLED);
 };
 
 describe('an open alert speaks up again', () => {
@@ -464,7 +523,7 @@ test('the end of "overdue" says what the app turned down', async () => {
   await sweepAlerts(pool);
   await run();
   expect(received).toContainEqual(expect.stringContaining('Nothing is overdue for Orders app any more. But it turned down 2 events'));
-  expect(received).toContainEqual(expect.stringMatching(/^Nothing is overdue for Analytics app any more\. http/));
+  expect(received).toContainEqual(expect.stringMatching(/^Nothing is overdue for Analytics app any more\.$/));
 });
 
 test('two workers at once send one message', async () => {
@@ -484,6 +543,7 @@ test("messages about an operator's workspace go to its own address, never to the
   await run();
   expect(received).toHaveLength(2);
   expect(addresses).toEqual(['/hooks/riya', '/hooks/riya']);
+  expect(received.some((text) => text.includes(store.token))).toBe(false);
 });
 
 test("an operator's workspace with no address set sends nothing, not even to the practice inbox", async () => {

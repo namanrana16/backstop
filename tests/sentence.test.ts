@@ -14,7 +14,7 @@ const alert = (changes: Partial<AlertView>): AlertView => ({
   id: 'x', kind: 'refusing', appId: 'orders', about: 'Orders app', status: 401, count: 1, openedAt: ago(60), said: null, sender: null, message: 'sent', ...changes,
 });
 const view = (changes: Partial<NowView> = {}): NowView => ({
-  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, turnedAway: null, inbox: [],
+  at, name: 'Store', practice: true, workerSeenAt: ago(1), apps: [app()], alerts: [], events: 214, eventsToday: 214, dismissedToday: 0, unsent: 0, dismissed: false, gaps: [], resendGitHub: false, turnedAway: null, refused: [], inbox: [],
   followUp: { people: [], outstanding: 0, late: 0, unnamed: 0 }, ...changes,
 });
 const say = (changes: Partial<NowView>) => describe(view(changes), clock);
@@ -36,6 +36,15 @@ group('the sentence', () => {
     expect(turnedAway('everyone').detail).not.toContain('Start over');
     // What an app turned down is about events we have, and can be acted on. It goes first.
     expect(say({ turnedAway: { at: ago(120), why: 'store' }, apps: [app({ needsYou: 1 })] }).text).toContain('turned down');
+  });
+
+  test('one refused request is no alarm once that sender got one through', () => {
+    const refused = { source: 'Stripe', kind: 'stripe', signatureAt: ago(120), compressedAt: null, stillCompressed: false } as const;
+    expect(say({ refused: [refused] }).tone).toBe('calm');
+    expect(say({ refused: [{ ...refused, compressedAt: ago(120) }] }).tone).toBe('calm');
+    const still = say({ refused: [refused, { ...refused, source: 'Shopify', signatureAt: null, compressedAt: ago(120), stillCompressed: true }] });
+    expect(still).toMatchObject({ tone: 'needs_you', text: 'Shopify sent a compressed request at 02:58, so we refused it.' });
+    expect(still.detail).toContain('without compression');
   });
 
   test('advice about a request we turned away can be followed', () => {
@@ -105,7 +114,7 @@ group('the sentence', () => {
   test('asks for her when events are overdue, though the lane is only held', () => {
     const late = { ...down, oldestOpen: ago(34 * 60) };
     const { text, detail } = say({ apps: [late], alerts: [alert({ kind: 'overdue', count: 4 })] });
-    expect(text).toBe("Orders app hasn't taken 4 events for over 34 minutes.");
+    expect(text).toBe("4 events are overdue for Orders app. The oldest has waited 34 minutes.");
     expect(detail).toContain('All 37 events still on the way are safe here');
   });
 
@@ -119,19 +128,39 @@ group('the sentence', () => {
   });
 
   test('says when an app that was down is back', () => {
-    expect(say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 37 })] })).toMatchObject({
-      tone: 'back', text: 'Orders app is back. Deliveries were on hold from 02:00 to 02:20.', detail: '37 events were accepted late in the last 7 days. Nothing is outstanding.',
+    expect(say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400), waited: 37, later: 0 }, acceptedLate: 37 })] })).toMatchObject({
+      tone: 'back', text: 'Orders app is back. Deliveries were on hold from 02:00 to 02:20.', detail: '37 events waited and were accepted late. Nothing is outstanding.',
     });
   });
 
   test('says when, if a short outage was days ago', () => {
     const from = 3 * 24 * 3600;
-    expect(say({ apps: [app({ lastHold: { from: ago(from), to: ago(from - 22) }, acceptedLate: 8 })] }).text)
+    expect(say({ apps: [app({ lastHold: { from: ago(from), to: ago(from - 22), waited: 8, later: 0 }, acceptedLate: 8 })] }).text)
       .toBe('Orders app is back. Deliveries were on hold for 22 seconds on 03:00.');
   });
 
+  test('counts late events that the hold did not delay apart from those it did', () => {
+    const detail = (waited: number, acceptedLate: number) =>
+      say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400), waited, later: 0 }, acceptedLate })] }).detail;
+    expect(detail(8, 108)).toBe('8 events waited and were accepted late. 100 others were accepted late at other times in the last 7 days. Nothing is outstanding.');
+    expect(detail(1, 2)).toBe('1 event waited and was accepted late. 1 other was accepted late at another time in the last 7 days. Nothing is outstanding.');
+    expect(detail(0, 3)).toBe('3 events were accepted late in the last 7 days. Nothing is outstanding.');
+    expect(detail(0, 0)).toBe('Nothing is outstanding.');
+  });
+
+  test('leads with what went wrong last, and then the hold before it', () => {
+    const last = (changes: Partial<NowView>, waited = 8, all = 108) =>
+      say({ apps: [app({ lastHold: { from: ago(3600), to: ago(2400), waited, later: 100 }, acceptedLate: all })], ...changes });
+    expect(last({})).toMatchObject({
+      tone: 'back', text: 'Everything has arrived. 100 events reached Orders app late.',
+      detail: 'Before that, deliveries were on hold from 02:00 to 02:20. 8 events waited and were accepted late. Nothing is outstanding.',
+    });
+    expect(last({ dismissed: true }).text).toBe('100 events reached Orders app late.');
+    expect(last({}, 0, 100).detail).toBe('Before that, deliveries were on hold from 02:00 to 02:20. Nothing is outstanding.');
+  });
+
   test('does not say an app is back if its last answer was no', () => {
-    const back = app({ lastHold: { from: ago(3600), to: ago(2400) }, dismissed: 1, lastStatus: 422 });
+    const back = app({ lastHold: { from: ago(3600), to: ago(2400), waited: 0, later: 0 }, dismissed: 1, lastStatus: 422 });
     expect(say({ apps: [back] }).text).not.toContain('back');
     expect(say({ apps: [{ ...back, lastStatus: 200 }] }).text).toContain('is back');
   });
@@ -150,14 +179,14 @@ group('the sentence', () => {
   });
 
   test('one app being back does not hide what another took late', () => {
-    const back = app({ id: 'b', name: 'Analytics app', lastHold: { from: ago(3600), to: ago(2400) }, acceptedLate: 4 });
-    expect(say({ apps: [app({ acceptedLate: 1 }), back] }).detail).toBe('4 events were accepted late in the last 7 days. 1 other app took some events late. Nothing is outstanding.');
+    const back = app({ id: 'b', name: 'Analytics app', lastHold: { from: ago(3600), to: ago(2400), waited: 4, later: 0 }, acceptedLate: 4 });
+    expect(say({ apps: [app({ acceptedLate: 1 }), back] }).detail).toBe('4 events waited and were accepted late. 1 other app took some events late. Nothing is outstanding.');
     expect(say({ apps: [app(), { ...back, acceptedLate: 0 }] }).detail).toBe('Nothing is outstanding.');
     expect(say({ apps: [app({ acceptedLate: 1 }), { ...back, acceptedLate: 0 }] }).detail).toBe('1 other app took some events late. Nothing is outstanding.');
   });
 
   test('gives a short outage as a length, not as two equal times', () => {
-    expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38) }, acceptedLate: 8 })] }).text).toBe('Orders app is back. Deliveries were on hold for 22 seconds.');
+    expect(say({ apps: [app({ lastHold: { from: ago(60), to: ago(38), waited: 8, later: 0 }, acceptedLate: 8 })] }).text).toBe('Orders app is back. Deliveries were on hold for 22 seconds.');
   });
 
   test('does not call events accepted when there was no app to accept them', () => {

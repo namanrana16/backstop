@@ -3,14 +3,15 @@
 
 const INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
 
-/** An exact moment, or undefined. A time without a zone could be anyone's, so it isn't one. */
+/** An exact moment in the years that the boxes on Events take, or undefined. A time without a zone could be anyone's, so it isn't one. */
 export function readInstant(text: unknown): string | undefined {
   if (typeof text !== 'string' || !INSTANT.test(text)) return undefined;
   // JavaScript reads 31 February as 3 March.
   const day = new Date(`${text.slice(0, 10)}T00:00Z`);
   const time = Date.parse(text);
   if (Number.isNaN(time) || Number.isNaN(day.getTime()) || day.getUTCDate() !== Number(text.slice(8, 10))) return undefined;
-  return new Date(time).toISOString();
+  const instant = new Date(time).toISOString();
+  return /^2\d{3}-/.test(instant) ? instant : undefined;
 }
 
 /** What she picked, in this browser's time zone, as an exact moment. */

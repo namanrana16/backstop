@@ -1,0 +1,7 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll read the Goldfish review instructions and QA findings, then check the receive, quota, worker, and backfill changes against them."}
+{"role":"tools","counts":{"exec":8}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"assistant","text":"**Fix first.**\n\n- `lib/sentence.ts:144–155` hides unrouted events behind ordinary waiting work. `tests/[domain].ts:84` expects `needs_you` for this exact case. Move the unrouted warning ahead of waiting work and keep the backfill instruction visible alongside higher-priority alerts.\n- `scripts/operator.ts:58`, `components/Panel.tsx:218`, `app/w/[ws]/page.tsx:66`, and `README.md:64` still publish or promote sender addresses before an app exists. Gate address display and copying on an app being connected. Put app creation first in the README. `tests/[domain].ts:19` checks only the warning.\n- `migrations/003_capacity.sql:5–7` seeds shared usage once. An older receiver still serving requests after migration can increase workspace usage without increasing shared usage. Drain old receivers and workers before migration, or reconcile under a workspace lock after cutover. Document this upgrade step for existing installations.\n\nReviewed the diff, new migrations and relevant tests. No edits or tests were run, as requested."}

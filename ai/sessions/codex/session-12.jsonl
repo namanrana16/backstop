@@ -1,0 +1,8 @@
+{"role":"task","source":"session-01","text":"[opaque value]"}
+{"role":"assistant","text":"I’ll read the review guidance and inspect the recovery changes, including the untracked migration and tests. I’ll keep the review read-only."}
+{"role":"tools","counts":{"exec":5}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":1}}
+{"role":"assistant","text":"[opaque value]"}
+{"role":"tools","counts":{"exec":2}}
+{"role":"assistant","text":"**Fix first.** Four issues remain in the reviewed changes.\n\n- `lib/engine/messages.ts:45–48` allows an old all-clear to send after a new 422, even while cooldown suppresses the new opening. Recheck for unresolved rejections before sending a closure.\n- `lib/engine/alerts.ts:24–29` can close a newly refreshed alert if the sweep waits on a concurrent rejection and then uses its earlier snapshot. Close the alert under the app lock when the last unresolved delivery is accepted.\n- `lib/engine/lane.ts:365,372` marks previously accepted copies late when optional resends trigger a hold. Add `accepted_at is null` to both updates.\n- `lib/now.ts:105–108` can quote a stale 422 if an expired attempt finishes after its replacement with the same status. Select each delivery’s highest attempt number before choosing the response.\n\n`tests/[domain].ts:51–78` checks alert rows but never sends messages, so it misses the false all-clear. I reviewed the diff, migration and tests without running them, as requested."}

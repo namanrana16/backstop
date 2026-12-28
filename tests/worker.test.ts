@@ -306,6 +306,65 @@ describe('keeping its own promises', () => {
     expect(hanging.requests()).toBe(1);
   });
 
+  describe('after a quiet minute', () => {
+    const later = (seconds: number) => vi.spyOn(performance, 'now').mockReturnValue(performance.now() + seconds * 1000);
+    afterEach(() => void vi.restoreAllMocks());
+    /** Rounds by hand. Each says whether it looked at the alerts. */
+    const rounds = () => {
+      const asked: string[] = [];
+      const query = (...args: unknown[]) => {
+        asked.push(String(args[0]));
+        return (pool.query as (...args: unknown[]) => unknown)(...args);
+      };
+      const worker = new Worker(Object.assign(Object.create(pool), { query }) as pg.Pool, NO_SITE);
+      workers.push({ worker, running: Promise.resolve() });
+      return async () => {
+        asked.length = 0;
+        await worker.tick();
+        // Not the messages' own queries: nobody waits for those, so they can land in the next round.
+        return asked.some((sql) => sql.trim().startsWith('insert into alerts'));
+      };
+    };
+
+    test('it looks for messages every 5 seconds, and every second again once something is delivered', async () => {
+      const store = await createStore(pool);
+      await serve(store.orders, answers(200));
+      await serve(store.analytics, answers(200));
+      const round = rounds();
+      expect(await round()).toBe(true);
+      later(59);
+      expect(await round()).toBe(true);
+      later(2);
+      expect(await round()).toBe(false);
+      later(2);
+      expect(await round()).toBe(false);
+      later(1);
+      expect(await round()).toBe(true);
+      later(1);
+      expect(await round()).toBe(false);
+
+      // Found in the very next round, and that round looks for messages too.
+      await sendEvent(pool, store);
+      expect(await round()).toBe(true);
+      await eventually('both have it', 3_000, async () => (await inState(store.orders, 'accepted')) + (await inState(store.analytics, 'accepted')) === 2);
+      // The last look was a moment ago, so this one is because of the delivery.
+      later(2);
+      expect(await round()).toBe(true);
+    });
+
+    test('a delivery that takes longer than the minute is not quiet', async () => {
+      const store = await createStore(pool);
+      await serve(store.orders, hangs);
+      await sendEvent(pool, store);
+      const round = rounds();
+      await round();
+      later(61);
+      expect(await round()).toBe(true);
+      later(1);
+      expect(await round()).toBe(true);
+    });
+  });
+
   test('says that it is alive on every tick, also while an app and a message address hang', async () => {
     const store = await createStore(pool);
     const stuck = await listen(hangs);
@@ -451,5 +510,29 @@ describe('cleaning up', () => {
     await eventually('the expired store is gone', 4_000, async () => !(await left()).includes(expired.workspaceId));
     expect(await left()).toEqual([recent.workspaceId, real.workspaceId].sort());
     expect(await count(pool, 'events')).toBe(2);
+  });
+
+  // Six visitors can fill the space of all practice stores. Then everyone else's samples are refused.
+  test.each([
+    [240, 0, ['day old', 'real', 'week old']],
+    [241, 0, ['real', 'today']],
+    [1, 40_001, ['real', 'today']],
+  ])('with %i MB and %i events in all practice stores', async (mb, events, expected) => {
+    const ages: Record<string, string> = { 'week old': '6 days', 'day old': '25 hours', today: '23 hours', real: '400 days' };
+    const names = new Map<string, string>();
+    for (const [name, ago] of Object.entries(ages)) {
+      if (name === 'today' && mb === 240) continue;
+      const { workspaceId } = await createStore(pool);
+      names.set(workspaceId, name);
+      await pool.query('update workspaces set last_seen_at = now() - $2::interval, practice = $3 where id = $1', [workspaceId, ago, name !== 'real']);
+    }
+    await pool.query('insert into worker_status (practice_bytes, practice_events) values ($1, $2)', [mb * 1024 * 1024, events]);
+    const { workspaceId: expired } = await createStore(pool);
+    await pool.query(`update workspaces set last_seen_at = now() - interval '8 days' where id = $1`, [expired]);
+
+    start();
+    const left = async () => (await pool.query('select id from workspaces')).rows.map((row) => row.id as string);
+    await eventually('the cleanup has run', 4_000, async () => !(await left()).includes(expired));
+    expect((await left()).map((id) => names.get(id)).sort()).toEqual(expected);
   });
 });

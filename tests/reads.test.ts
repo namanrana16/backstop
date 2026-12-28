@@ -21,6 +21,17 @@ async function arrive(store: Store, body = '{"type":"test"}'): Promise<string> {
   return answer.body.id as string;
 }
 
+test('a dashboard snapshot cannot mix an old count with newly arrived events', async () => {
+  const store = await createStore(pool);
+  await db.transaction(pool, async (connection) => {
+    const events = async () => (await connection.query('select count(*)::int as n from events')).rows[0].n;
+    expect(await events()).toBe(0);
+    await arrive(store);
+    expect(await events()).toBe(0);
+  }, 'snapshot');
+  expect((await now(store)).events).toBe(1);
+});
+
 const now = async (store: Store) => readNow(pool, (await findWorkspace(pool, store.token))!);
 
 test("one store's address shows nothing of another store", async () => {
@@ -109,9 +120,9 @@ test('a rejected extra copy stays accepted and only an explicit confirmation can
   await finish(pool, first!, { status: 200, durationMs: 1 });
   const original = await orders();
   const send = async (confirmDuplicate?: unknown) => {
-    const { id, lastTriedAt } = await orders();
+    const { id, version } = await orders();
     const response = await resend(new Request('http://localhost/', {
-      method: 'POST', body: JSON.stringify({ lastTriedAt, confirmDuplicate }),
+      method: 'POST', body: JSON.stringify({ version, confirmDuplicate }),
     }), { params: Promise.resolve({ ws: store.token, id }) });
     return (await response.json()).sent;
   };
@@ -236,4 +247,24 @@ test('a time when our database was out of reach is on Now for 3 days, for stores
   expect((await now(store)).resendGitHub).toBe(false);
   await elapse(pool, 3 * 24 * 3600 + 1);
   expect((await now(store)).gaps).toEqual([]);
+});
+
+test('a compressed request leads Now only until that sender gets one through, and stays listed for a day', async () => {
+  const store = await createStore(pool);
+  const send = (headers = {}) => receive(pool, { token: store.sources.custom.token, raw: Buffer.from('{}'), headers: new Headers(headers) });
+  expect((await send({ 'content-encoding': 'gzip' })).status).toBe(415);
+  expect((await now(store)).refused).toMatchObject([{ kind: 'custom', stillCompressed: true, signatureAt: null }]);
+  expect((await send()).status).toBe(200);
+  expect((await now(store)).refused).toMatchObject([{ kind: 'custom', stillCompressed: false }]);
+  await elapse(pool, 24 * 3600 + 1);
+  expect((await now(store)).refused).toEqual([]);
+});
+
+test('an alert about a sender goes with the good request, not when the worker notices', async () => {
+  const store = await createStore(pool);
+  const { rows } = await pool.query(`update sources set bad_signatures = 1, bad_signature_at = now() where kind = 'stripe' returning id`);
+  await pool.query(`insert into alerts (workspace_id, source_id, kind) values ($1, $2, 'signatures')`, [store.workspaceId, rows[0].id]);
+  expect((await now(store)).alerts).toMatchObject([{ kind: 'signatures', count: 1 }]);
+  await pool.query(`update sources set bad_signatures = 0, last_good_at = now()`);
+  expect((await now(store)).alerts).toEqual([]);
 });

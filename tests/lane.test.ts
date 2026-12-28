@@ -668,8 +668,8 @@ describe('sending again', () => {
     const [event] = await turnDown(store, 1);
     const seen = await deliveryOf(pool, event!, store.orders);
 
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(0);
     expect(await claimOne(pool, store.orders)).toMatchObject({ deliveryId: seen.id, kind: 'resend', number: 2 });
   });
 
@@ -681,7 +681,7 @@ describe('sending again', () => {
     expect(await due()).toBe(false);
 
     const seen = await deliveryOf(pool, event!, store.orders);
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(1);
     expect(await due()).toBe(true);
     expect((await claimOne(pool, store.orders)).kind).toBe('probe');
     expect(await due()).toBe(false);
@@ -695,7 +695,7 @@ describe('sending again', () => {
     await elapse(pool, 11);
     await answer(pool, await claim(pool, store.orders), 429, '600');
     const seen = await deliveryOf(pool, event!, store.orders);
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(1);
     expect(await appsWithWork(pool)).not.toContain(store.orders);
     expect(await claim(pool, store.orders)).toEqual([]);
   });
@@ -704,11 +704,11 @@ describe('sending again', () => {
     const store = await createStore(pool);
     const [event] = await turnDown(store, 1);
     const stale = await deliveryOf(pool, event!, store.orders);
-    await sendAgain(pool, store.workspaceId, stale.id, stale.tried_text);
+    await sendAgain(pool, store.workspaceId, stale.id, stale.version);
     await elapse(pool, 5);
     await drain(pool, store.orders, 422);
 
-    expect(await sendAgain(pool, store.workspaceId, stale.id, stale.tried_text)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, stale.id, stale.version)).toBe(0);
     expect((await deliveryOf(pool, event!, store.orders)).state).toBe('needs_you');
   });
 
@@ -718,7 +718,7 @@ describe('sending again', () => {
     const claimed = await claimOne(pool, store.orders);
     const seen = await deliveryOf(pool, event, store.orders);
 
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(0);
     expect(await sendAllAgain(pool, store.workspaceId, store.orders, '0')).toBe(0);
     expect(await deliveryOf(pool, event, store.orders)).toMatchObject({ state: 'sending', lease_token: claimed.leaseToken });
   });
@@ -729,8 +729,8 @@ describe('sending again', () => {
     await elapse(pool, 100);
     const seen = await deliveryOf(pool, event, store.orders);
 
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text)).toBe(0);
-    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.tried_text, true)).toBe(1);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version)).toBe(0);
+    expect(await sendAgain(pool, store.workspaceId, seen.id, seen.version, true)).toBe(1);
     await answer(pool, [await claimOne(pool, store.orders)], 200);
     expect((await deliveryOf(pool, event, store.orders)).accepted_at).toEqual(seen.accepted_at);
   });
@@ -753,6 +753,29 @@ describe('sending again', () => {
     await startHold(pool, store);
     expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(1);
     expect(await claimOne(pool, store.orders)).toMatchObject({ kind: 'probe' });
+  });
+
+  // Practice stores limit tries made by hand. Retries that are brought forward would be a way around it.
+  test('"try now" on an app that is not held counts as sending by hand, but not for a first try', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const [first] = await claim(pool, store.orders);
+    expect(first!.kind).toBe('first');
+    await answer(pool, [first!], 503);
+    expect(await tryNow(pool, store.workspaceId, store.orders)).toBe(1);
+    const again = await claimOne(pool, store.orders);
+    expect(again.kind).toBe('resend');
+    await answer(pool, [again], 503);
+    await elapse(pool, 60);
+    expect((await claimOne(pool, store.orders)).kind).toBe('retry');
+  });
+
+  test('a try says when it began by the database clock', async () => {
+    const store = await createStore(pool);
+    await sendEvent(pool, store);
+    const { startedAt, attemptId } = await claimOne(pool, store.orders);
+    const { rows } = await pool.query('select started_at from attempts where id = $1', [attemptId]);
+    expect(startedAt).toEqual(rows[0].started_at);
   });
 
   test('"try now" cannot bypass a 429', async () => {
@@ -780,7 +803,7 @@ describe("another workspace's ids", () => {
     const seen = await deliveryOf(pool, event!, mine.orders);
     const before = await rows();
 
-    expect(await sendAgain(pool, other.workspaceId, seen.id, seen.tried_text)).toBe(0);
+    expect(await sendAgain(pool, other.workspaceId, seen.id, seen.version)).toBe(0);
     expect(await sendAllAgain(pool, other.workspaceId, mine.orders, '1')).toBe(0);
     expect(await rows()).toEqual(before);
     expect(await sendAllAgain(pool, mine.workspaceId, mine.orders, '1')).toBe(1);

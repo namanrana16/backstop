@@ -80,7 +80,7 @@ describe('turned down', () => {
     await answer(pool, [resend], 422);
     await sweepAlerts(pool);
     expect(await openAlerts('turned_down')).toHaveLength(1);
-    await sendAllAgain(pool, store.workspaceId, store.orders, '3');
+    await sendAllAgain(pool, store.workspaceId, store.orders, '4');
     await drain(pool, store.orders, 200);
     await sweepAlerts(pool);
     expect(await openAlerts('turned_down')).toEqual([]);

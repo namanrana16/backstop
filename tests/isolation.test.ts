@@ -21,6 +21,7 @@ import * as practiceBurst from '@/app/api/w/[ws]/practice/burst/route';
 import * as practiceOutage from '@/app/api/w/[ws]/practice/outage/route';
 import * as practiceReset from '@/app/api/w/[ws]/practice/reset/route';
 import * as practiceSend from '@/app/api/w/[ws]/practice/send/route';
+import * as remember from '@/app/api/w/[ws]/remember/route';
 import * as setup from '@/app/api/w/[ws]/setup/route';
 import { PayloadPreview } from '@/app/w/[ws]/events/[id]/PayloadPreview';
 import { POST as postToInbox } from '@/app/practice/inbox/[ws]/route';
@@ -62,7 +63,7 @@ async function busyStore(mark = THEIRS) {
   const delivery = await deliveryOf(pool, event, store.orders);
   const { rows: apps } = await pool.query('select rejection_version::text as version, signing_secret as secret from apps where workspace_id = $1 order by created_at', [store.workspaceId]);
   return {
-    ...store, event, raw, delivery: delivery.id as string, lastTriedAt: delivery.tried_text as string,
+    ...store, event, raw, delivery: delivery.id as string, deliveryVersion: delivery.version as string,
     version: apps[0].version as string, appSecrets: apps.map(({ secret }) => secret as string),
   };
 }
@@ -73,7 +74,7 @@ type Handler = (request: Request, context: { params: Promise<Record<string, stri
 interface Line {
   route: Partial<Record<Method, Handler>>;
   /** What a stranger hears who has the owner's ids but another link. 'same': what they heard before this store existed. */
-  stranger: 404 | 'same' | object;
+  stranger: 404 | 409 | 'same' | object;
   id?: (of: Busy) => string;
   query?: (of: Busy) => string;
   body?: (of: Busy) => object;
@@ -92,13 +93,15 @@ const LINES: Record<string, Line> = {
   'GET events/[id]': { route: event, stranger: 404, id: ofEvent },
   'GET events/[id]/body': { route: eventBody, stranger: 404, id: ofEvent },
   'GET events/[id]/attempts': { route: attempts, stranger: [], id: ofEvent, query: (of) => `?delivery=${of.delivery}&before=2` },
-  'POST deliveries/[id]/send-again': { route: sendAgain, stranger: { sent: 0 }, id: ofDelivery, body: (of) => ({ lastTriedAt: of.lastTriedAt, confirmDuplicate: true }) },
-  'POST deliveries/[id]/dismiss': { route: dismiss, stranger: { dismissed: 0 }, id: ofDelivery },
+  'POST deliveries/[id]/send-again': { route: sendAgain, stranger: { sent: 0 }, id: ofDelivery, body: (of) => ({ version: of.deliveryVersion, confirmDuplicate: true }) },
+  'POST deliveries/[id]/dismiss': { route: dismiss, stranger: { dismissed: 0 }, id: ofDelivery, body: (of) => ({ version: of.deliveryVersion }) },
   'POST apps/[id]/send-all-again': { route: sendAllAgain, stranger: { sent: 0 }, id: ofApp, body: version },
   'POST apps/[id]/send-these-again': { route: sendTheseAgain, stranger: { sent: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
   'POST apps/[id]/dismiss-all': { route: dismissAll, stranger: { dismissed: 0 }, id: ofApp, body: () => ({ asOf: '2999-01-01T00:00:00.000Z' }) },
   'POST apps/[id]/try-now': { route: tryNow, stranger: { sent: 0 }, id: ofApp },
   'PATCH practice/apps/[id]': { route: practiceApp, stranger: 404, id: ofApp, body: () => ({ mode: 'failing' }) },
+  // Changes nothing but a cookie, so its cookie is looked at below.
+  'POST remember': { route: remember, stranger: 409, body: ({ workspaceId }) => ({ id: workspaceId }) },
   // These work on whatever store the link opens. So a stranger's works, on the stranger's own.
   'POST practice/send': { route: practiceSend, stranger: {}, body: () => ({ kind: 'payment' }) },
   'POST practice/burst': { route: practiceBurst, stranger: {} },
@@ -168,7 +171,7 @@ describe("another store's link", () => {
     const sent = catchSamples();
 
     const { status, text } = await call(name, mine.token, theirs);
-    expect(status).toBe(stranger === 404 ? 404 : 200);
+    expect(status).toBe(typeof stranger === 'number' ? stranger : 200);
     if (stranger === 'same') expect(withoutTime(text)).toEqual(before);
     else if (Array.isArray(stranger)) expect(JSON.parse(text)).toEqual(stranger);
     else if (typeof stranger === 'object') expect(JSON.parse(text)).toMatchObject(stranger);
@@ -181,6 +184,7 @@ describe("another store's link", () => {
     expect(own.status).toBe(200);
     expect(own.headers.get('cache-control')).toBe('no-store');
     if (name.startsWith('GET')) expect(givesAway(own.text, theirs)).not.toEqual([]);
+    else if (name === 'POST remember') expect(givesAway(own.headers.get('set-cookie')!, theirs)).toEqual([theirs.token]);
     else expect(sent.length > samples || (await rowsOf(theirs)) !== rows).toBe(true);
     for (const url of sent.slice(samples)) expect(givesAway(url, theirs)).not.toEqual([]);
   });
@@ -249,7 +253,7 @@ describe('a NUL character, which Postgres takes nowhere', () => {
     expect((await call('GET now', `${store.token}\0`, store)).status).toBe(404);
     expect((await call('GET events/[id]', store.token, { ...store, event: '\0' })).status).toBe(404);
     expect((await call('POST apps/[id]/send-all-again', store.token, { ...store, version: '\0' })).status).toBe(400);
-    expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, lastTriedAt: '\0' })).status).toBe(400);
+    expect((await call('POST deliveries/[id]/send-again', store.token, { ...store, deliveryVersion: '\0' })).status).toBe(400);
   });
 });
 
@@ -294,6 +298,7 @@ describe('links and secrets', () => {
 
     await pool.query('update workspaces set practice = false where id = $1', [store.workspaceId]);
     const { text } = await call('GET setup', store.token, store);
+    for (const secret of store.appSecrets) expect(text.includes(secret)).toBe(false);
     for (const { secret, token } of Object.values(store.sources)) {
       expect(text).toContain(token);
       if (secret) expect(text).not.toContain(secret);

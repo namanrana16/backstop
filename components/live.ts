@@ -14,9 +14,11 @@ type RequestOptions = { method?: string; body?: unknown };
 
 async function fetchResponse(path: string, options?: RequestOptions): Promise<Response> {
   const response = await fetch(path, {
+    signal: AbortSignal.timeout((options?.method ?? 'GET') === 'GET' ? 15_000 : 65_000),
     method: options?.method ?? 'GET',
     ...(options?.body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(options.body) }),
   }).catch(() => {
+    if (options?.method && options.method !== 'GET') throw new RequestError(0, 'No answer. Refresh to check what happened before trying again.');
     throw new RequestError(0, "Can't reach Backstop. Check your connection and try again.");
   });
   if (!response.ok) {
@@ -39,7 +41,8 @@ export async function requestText(path: string): Promise<string> {
 export async function request<T>(path: string, options?: RequestOptions): Promise<T> {
   const response = await fetchResponse(path, options);
   const body = await response.json().catch(() => null);
-  if (body === null && (options?.method ?? 'GET') === 'GET') {
+  if (body === null) {
+    if (options?.method && options.method !== 'GET') throw new RequestError(0, 'Answer incomplete. Refresh to check what happened before trying again.');
     throw new RequestError(0, "Couldn't read Backstop's answer. Try again in a moment.");
   }
   return body as T;
@@ -127,24 +130,30 @@ function followFocus(pressed: Element, changed: () => HTMLElement | null, looks 
  */
 export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>, changed?: () => HTMLElement | null) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Error | null>(null);
+  // "Check your connection" is old news once it is back. What the server said still holds.
+  useEffect(() => {
+    const forget = () => setProblem((last) => (last instanceof RequestError && last.status === 0 ? null : last));
+    window.addEventListener('online', forget);
+    return () => window.removeEventListener('online', forget);
+  }, []);
   const run = async (...args: A): Promise<boolean> => {
     if (busy) return false;
     const pressed = document.activeElement;
     setBusy(true);
-    setError(null);
+    setProblem(null);
     try {
       await action(...args);
       return true;
-    } catch (problem) {
-      setError((problem as Error).message);
+    } catch (failure) {
+      setProblem(failure as Error);
       return false;
     } finally {
       setBusy(false);
       if (pressed && changed) followFocus(pressed, changed);
     }
   };
-  return { run, busy, error };
+  return { run, busy, error: problem?.message ?? null };
 }
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();

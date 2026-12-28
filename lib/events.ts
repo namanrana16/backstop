@@ -1,6 +1,10 @@
 import type pg from 'pg';
+import { transaction, type Db } from './db';
 import { ACCEPTED_LATE, TOOK_LONG } from './followup';
 import type { AttemptView, EventRow, EventView, TurnedDown } from './view';
+
+/** Compare exactly what the user saw. A requeue changes generation before a new attempt starts. */
+export const DELIVERY_VERSION = "concat(generation, ':', state, ':', extract(epoch from last_tried_at))";
 
 export const PAGE_SIZE = 50;
 const ATTEMPTS_SHOWN = 100;
@@ -42,7 +46,7 @@ export function matchValues({ search = '', from, to }: EventMatch): (string | nu
   return [text, `%${text.replace(/[\\%_]/g, '\\$&')}%`, from ?? null, to ?? null];
 }
 
-export async function listEvents(pool: pg.Pool, workspaceId: string, filter: EventFilter): Promise<{ events: EventRow[]; more: boolean }> {
+export async function listEvents(pool: Db, workspaceId: string, filter: EventFilter): Promise<{ events: EventRow[]; more: boolean }> {
   const { rows } = await pool.query(
     `select e.id, e.type, s.kind as source, e.received_at, e.customer_name, e.customer_email, e.order_ref, (${DELIVERIES}) as deliveries
      from events e join sources s on s.id = e.source_id
@@ -76,7 +80,7 @@ export const TURNED_DOWN = `
 export const NEWEST_FAILURE = `to_char(max(d.last_failed_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** How many, on all pages, and when the newest was turned down. "Send these again" gives `asOf` back, so it sends no later ones. */
-export async function countTurnedDown(pool: pg.Pool, workspaceId: string, appId: string, match: EventMatch): Promise<TurnedDown> {
+export async function countTurnedDown(pool: Db, workspaceId: string, appId: string, match: EventMatch): Promise<TurnedDown> {
   const { rows } = await pool.query<TurnedDown>(
     `select count(*)::int as count, ${NEWEST_FAILURE} as "asOf" ${TURNED_DOWN}`,
     [appId, workspaceId, ...matchValues(match)]);
@@ -106,6 +110,11 @@ const withoutSignatures = (headers: Record<string, string>) => Object.fromEntrie
   [name, /signature|hmac/.test(name) ? 'Hidden. Whoever has it can send this event again.' : value]));
 
 export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: string): Promise<EventView | undefined> {
+  // A try can finish between reads. Its answer and the action version must describe the same state.
+  return transaction(pool, (db) => eventSnapshot(db, workspaceId, eventId), 'snapshot');
+}
+
+async function eventSnapshot(pool: Db, workspaceId: string, eventId: string): Promise<EventView | undefined> {
   const { rows } = await pool.query(
     `select e.id, e.type, e.received_at, e.customer_name, e.customer_email, e.order_ref, e.size, e.repeat_count, e.headers,
             s.kind as source, now() as at
@@ -115,7 +124,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
   const event = rows[0];
   if (!event) return undefined;
   const { rows: deliveries } = await pool.query(
-    `select d.id, d.state, d.accepted_at, d.dismissed_at, d.last_tried_at::text as last_tried_at, a.id as app_id, a.name as app, a.colour, a.held_at, a.removed_at,
+    `select d.id, d.state, d.accepted_at, d.dismissed_at, ${DELIVERY_VERSION} as version, a.id as app_id, a.name as app, a.colour, a.held_at, a.removed_at,
             case when d.state <> 'waiting' then null when a.held_at is not null then greatest(a.next_probe_at, a.resume_after)
                  else greatest(d.next_try_at, a.resume_after) end as next_try
      from deliveries d join apps a on a.id = d.app_id where d.event_id = $1 order by a.created_at, a.id`,
@@ -143,7 +152,7 @@ export async function readEvent(pool: pg.Pool, workspaceId: string, eventId: str
       nextTry: delivery.next_try?.toISOString() ?? null,
       acceptedAt: delivery.accepted_at?.toISOString() ?? null,
       dismissedAt: delivery.dismissed_at?.toISOString() ?? null,
-      lastTriedAt: delivery.last_tried_at,
+      version: delivery.version,
       held: delivery.held_at !== null,
       removed: delivery.removed_at !== null,
       tries: attempts.find((attempt: Raw) => attempt.delivery_id === delivery.id)?.tries ?? 0,

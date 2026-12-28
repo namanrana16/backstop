@@ -18,6 +18,8 @@ export const OVERDUE_SECONDS = 30 * 60;
 export const REPEAT_WHEN_TIMES = 2;
 /** ...and this long after that. Also the least time between two openings of the same alert. */
 export const REPEAT_AFTER_SECONDS = 60 * 60;
+/** A bad release turns down one event after another. The message about it waits for the rest, so that it has the number right. */
+export const TURNED_DOWN_SETTLES_SECONDS = 15;
 /** How long a failing message is tried, counted from its first failure. */
 export const MESSAGE_TRIED_FOR_SECONDS = 60 * 60;
 /** A shorter hold heals before she could do anything, so no message tells of it. */
@@ -94,13 +96,20 @@ export const PRACTICE_EVENTS = 5_000;
 export const PRACTICE_BYTES = 5 * MB;
 /** All stores together. Leaves room in a 500 MB database to finish what was accepted. */
 export const ALL_PRACTICE_BYTES = 300 * MB;
-/** Their stores together also hold at most ten times PRACTICE_BYTES (migration 007), so 50 of those 300 MB. */
-export const STORES_PER_VISITOR_A_DAY = 10;
+/** Above this, a store nobody has visited for a day makes room for others. Otherwise it stays for a week. */
+export const PRACTICE_CROWDED_BYTES = 240 * MB;
+/** 80% of the event ceiling in migration 013. Tiny events can fill the slots before the byte limit. */
+export const PRACTICE_CROWDED_EVENTS = 40_000;
+/**
+ * An office shares one address. All their stores together hold at most ten times PRACTICE_BYTES (migration 007), however
+ * many there are, so 50 of those 300 MB.
+ */
+export const STORES_PER_VISITOR_A_DAY = 30;
 /** More than any honest use. The window is short because a flood keeps everyone else out until it ends. */
 export const STORES_PER_WINDOW = 100;
 export const STORES_WINDOW_MINUTES = 10;
-/** Tries that the buttons in a store may cause. They take space that the limits above don't count. */
-export const PRACTICE_REPEATS = 5_000;
+/** Tries that the buttons in a store may cause. They take space that the limits above don't count, so times 30 stores it must stay small. */
+export const PRACTICE_REPEATS = 1_500;
 /** How long Now goes on saying that an event was turned away for lack of room. */
 export const TURNED_AWAY_SHOWN_MINUTES = 60;
 /** The button that sends 100 at once. */

@@ -4,10 +4,13 @@ import { sweepAlerts } from '../lib/engine/alerts';
 import { appsWithWork, claim, finish, type Answer, type Claimed } from '../lib/engine/lane';
 import { PracticeMemory } from '../lib/engine/memory';
 import { dueMessages } from '../lib/engine/messages';
-import { MAX_STARTS_PER_SECOND } from '../lib/engine/policy';
+import { MAX_STARTS_PER_SECOND, PRACTICE_CROWDED_BYTES, PRACTICE_CROWDED_EVENTS } from '../lib/engine/policy';
 import { send } from '../lib/engine/send';
 
 const TICK_MS = 1_000;
+/** After so long with nothing to deliver, alerts and messages are looked at less often. Deliveries never are. */
+const QUIET_AFTER_MS = 60_000;
+const QUIET_LOOK_MS = 5_000;
 const LONGEST_PAUSE_MS = 30_000;
 /** After a shorter time out of reach most senders have tried again already. Twice the longest pause, so no pause looks like one. */
 const GAP_WORTH_NOTING_SECONDS = 60;
@@ -26,6 +29,8 @@ export class Worker {
   private readonly messages = new Set<Promise<void>>();
   private choosing: Promise<void> | null = null;
   private lastHour = 0;
+  private lastTurn = performance.now();
+  private lastLook = -Infinity;
   private readonly memory = new PracticeMemory();
 
   /** When the database last answered, by a clock that only runs forward. Until it does, from our start. */
@@ -67,9 +72,19 @@ export class Worker {
   async tick(): Promise<void> {
     await this.heartbeat();
     for (const appId of await appsWithWork(this.pool)) this.startTurn(appId);
-    await sweepAlerts(this.pool);
-    this.sendMessages();
+    if (this.timeToLook()) {
+      await sweepAlerts(this.pool);
+      this.sendMessages();
+      this.lastLook = performance.now();
+    }
     await this.housekeeping();
+  }
+
+  /** Most of what a round asks the database is about alerts, and a free plan counts every answer. */
+  private timeToLook(): boolean {
+    const now = performance.now();
+    if (this.turns.size) this.lastTurn = now;
+    return now - this.lastTurn < QUIET_AFTER_MS || now - this.lastLook >= QUIET_LOOK_MS;
   }
 
   /** Nobody waits for a message, not even the next one: an address may take 10 seconds to say nothing. */
@@ -175,7 +190,11 @@ export class Worker {
     const now = Date.now();
     if (now - this.lastHour > 3_600_000) {
       this.lastHour = now;
-      await this.pool.query(`delete from workspaces where practice and last_seen_at < now() - interval '7 days'`);
+      await this.pool.query(
+        `delete from workspaces where practice and last_seen_at < now() - case
+           when (select practice_bytes + practice_events * 4096 > $1 or practice_events > $2 from worker_status)
+             then interval '24 hours' else interval '7 days' end`,
+        [PRACTICE_CROWDED_BYTES, PRACTICE_CROWDED_EVENTS]);
     }
   }
 }

@@ -120,8 +120,7 @@ async function main() {
   const accepted = results.filter((r) => r.status === 200);
   const missing = await findMissing(address, accepted);
   printCheck(accepted.length, missing);
-  const unanswered = results.some((r) => r.status === null);
-  process.exitCode = missing.length || unanswered || !accepted.length ? 1 : 0;
+  process.exitCode = missing.length || accepted.length !== count ? 1 : 0;
 }
 
 main().catch((error) => {

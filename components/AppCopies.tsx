@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRef } from 'react';
 import { RECORD_DAYS } from '@/lib/engine/policy';
 import { count, nextTryText, statusText } from '@/lib/sentence';
-import type { AppView } from '@/lib/view';
+import type { AlertView, AppView } from '@/lib/view';
 import styles from './AppCopies.module.css';
 import { Button } from './Button';
 import { request, useAction } from './live';
@@ -15,7 +15,11 @@ import { useStore } from './Shell';
  * One coloured copy per app, with its state and the one thing you can do about it.
  * `handled` is an app whose button is already at the top of the page.
  */
-export function AppCopies({ apps, at, paused, handled }: { apps: AppView[]; at: string; paused: boolean; handled?: string }) {
+export function AppCopies({ apps, at, paused, handled, alerts }: {
+  apps: AppView[]; at: string; paused: boolean; handled?: string; alerts: Pick<AlertView, 'kind' | 'appId'>[];
+}) {
+  // One event is enough for these alerts, and not for a hold. The row must not sound better than the headline.
+  const stuck = new Set(alerts.filter(({ kind }) => kind === 'refusing' || kind === 'overdue').map(({ appId }) => appId));
   return (
     <section aria-labelledby="apps">
       <h2 id="apps" className="visuallyHidden">
@@ -23,16 +27,16 @@ export function AppCopies({ apps, at, paused, handled }: { apps: AppView[]; at: 
       </h2>
       <ul className={styles.copies}>
         {apps.map((app) => (
-          <Copy key={app.id} app={app} at={at} paused={paused} canTry={app.id !== handled} />
+          <Copy key={app.id} app={app} at={at} paused={paused} stuck={stuck.has(app.id)} canTry={app.id !== handled} />
         ))}
       </ul>
     </section>
   );
 }
 
-type Lane = { app: AppView; at: string; paused: boolean };
+type Lane = { app: AppView; at: string; paused: boolean; stuck: boolean };
 
-function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
+function Copy({ app, at, paused, stuck, canTry }: Lane & { canTry: boolean }) {
   const { api, token, refresh } = useStore();
   const row = useRef<HTMLHeadingElement>(null);
   const act = useAction(async (action: string) => {
@@ -43,7 +47,7 @@ function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
     <li className={styles.copy} data-colour={app.colour}>
       <h3 ref={row} tabIndex={-1}>{app.name}</h3>
       <div className={styles.state}>
-        <State app={app} at={at} paused={paused} />
+        <State app={app} at={at} paused={paused} stuck={stuck} />
         {app.needsYou > 0 && <Mark state="needs_you">Turned down {count(app.needsYou, 'event')}</Mark>}
         {app.extraFailed > 0 && (
           <p className="small">
@@ -75,12 +79,12 @@ function Copy({ app, at, paused, canTry }: Lane & { canTry: boolean }) {
   );
 }
 
-function State({ app, at, paused }: Lane) {
+function State({ app, at, paused, stuck }: Lane) {
   const next = paused ? 'Saved here until we are sending again.' : nextTryText(app, at);
-  if (app.heldSince) {
+  if (app.heldSince || (stuck && app.open > 0)) {
     return (
       <>
-        <Mark state="held">On hold, {count(app.open, 'event')} safe here</Mark>
+        <Mark state="held">{app.heldSince ? 'On hold, ' : ''}{count(app.open, 'event')} safe here</Mark>
         <p className="small">
           Last answer: {statusText(app.lastStatus)}. {next}
         </p>

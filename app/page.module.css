@@ -35,6 +35,57 @@
   font-size: var(--text-l);
 }
 
+/* Ways back in. One per line, with what tells them apart beside it. */
+.back {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.back li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+
+.ask {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  justify-items: start;
+}
+
+.ask label {
+  font-weight: 560;
+}
+
+.ask input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--white);
+}
+
+.forget {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  text-decoration: underline;
+}
+
+.question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.question p {
+  flex-basis: 100%;
+}
+
 .docket {
   margin: 0;
   max-width: 28rem;
